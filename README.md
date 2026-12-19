@@ -1,5 +1,7 @@
 # Engineer
 
+> **Status: Idle** — Engineer is not a main focus right now and will not receive many updates. It remains playable as-is; expect only occasional maintenance.
+
 A voxel sandbox game about engines — rocket engines, turbofans, and the
 materials they are built from. Powder Toy-style cellular simulation, with
 real heat and pressure fields and materials that melt, burn, or shatter
