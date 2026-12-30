@@ -23,7 +23,7 @@ No build step, no dependencies — plain canvas + JavaScript.
   the grid so the piece falls and slides. Bearing is no longer paintable;
   presets still use it as a rotor pivot.
 - Heat view maps temperature regions (cryo → white hot) with a legend.
-- Powders and liquids pick up fall speed; liquids spread farther.
+- Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
 
 ## v0.1 (Stage 1)
 

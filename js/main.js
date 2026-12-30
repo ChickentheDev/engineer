@@ -87,6 +87,11 @@ function tempColor(t) {
   return [255, Math.round(140 + 115 * f), Math.round(40 + 215 * f)];
 }
 
+// Heat view paints every cell. A 1°C lookup keeps the large grid
+// responsive instead of recomputing the gradient per pixel.
+const HEAT_LO = -500, HEAT_HI = 1500;
+const heatLut = new Uint32Array(HEAT_HI - HEAT_LO + 1);
+
 function heatRegion(t) {
   if (t < -40) return "Cryo";
   if (t < 0) return "Freezing";
@@ -111,6 +116,16 @@ function radColor(r) {
 
 const pix = new Uint32Array(img.data.buffer);
 function packRGB(r, g, b) { return (255 << 24) | (b << 16) | (g << 8) | r; }
+for (let t = HEAT_LO; t <= HEAT_HI; t++) {
+  const c = tempColor(t);
+  heatLut[t - HEAT_LO] = packRGB(c[0], c[1], c[2]);
+}
+function heatPacked(t) {
+  let k = Math.round(t) - HEAT_LO;
+  if (k < 0) k = 0;
+  else if (k >= heatLut.length) k = heatLut.length - 1;
+  return heatLut[k];
+}
 
 function render() {
   parts = 0;
@@ -121,7 +136,8 @@ function render() {
     const m = MATERIALS[mid];
     let r, g, b;
     if (viewMode === "heat") {
-      [r, g, b] = tempColor(sim.temp[i]);
+      pix[i] = heatPacked(sim.temp[i]);
+      continue;
     } else if (viewMode === "pressure") {
       [r, g, b] = pressureColor(sim.press[i]);
     } else if (viewMode === "radiation") {
