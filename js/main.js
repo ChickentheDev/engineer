@@ -320,18 +320,41 @@ let wheelAcc = 0, wheelSign = 0, wheelBurst = 0, wheelStepped = false, wheelTime
 const WHEEL_NOTCH_PX = 40;
 const WHEEL_STREAM_MS = 160;
 const WHEEL_TICK = 120;
+const MAC_LINE_PX = 40; // Chromium/WebKit: one macOS mouse line is 40 px
+function wheelDpr() {
+  const d = window.devicePixelRatio;
+  return d > 0 ? d : 1;
+}
+function nearMultiple(value, quantum, tol) {
+  const n = Math.round(Math.abs(value) / quantum);
+  return n >= 1 && Math.abs(Math.abs(value) - n * quantum) <= tol;
+}
 function wheelPixels(e) {
   if (e.deltaMode === 1) return e.deltaY * 16;
   if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 800);
   return e.deltaY;
 }
 function wheelTick(e) {
+  if (e.deltaMode !== 0) return true;
+  const dpr = wheelDpr();
+  const dy = e.deltaY;
   const wd = e.wheelDeltaY;
-  if (typeof wd !== "number" || !isFinite(wd) || !wd) return false;
-  // Trackpads often report wheelDeltaY near -3 * deltaY. That can land
-  // on a 120 tick after devicePixelRatio scaling, so it is not a mouse notch.
-  if (e.deltaMode === 0 && Math.abs(wd + 3 * e.deltaY) <= 2) return false;
-  const ticks = Math.abs(wd) * (window.devicePixelRatio || 1) / WHEEL_TICK;
+  const hasWd = typeof wd === "number" && isFinite(wd) && wd !== 0;
+  // Blink reports CSS pixels and truncates wheelDelta after dividing by
+  // devicePixelRatio, so compare in device pixels.
+  const devicePx = Math.abs(dy) * dpr;
+  // On macOS, mouse notches and trackpads both often report wheelDeltaY
+  // near -3 * deltaY. That ratio alone is not a trackpad. A mouse notch
+  // is a whole number of 40 px lines, including an accelerated notch
+  // whose deltaY grew past one line, and a display-scaled notch.
+  const macRatio = hasWd && Math.abs(wd + 3 * dy) <= Math.max(2, dpr);
+  const macLine = nearMultiple(devicePx, MAC_LINE_PX, 1) || nearMultiple(dy, MAC_LINE_PX, 1);
+  if (macRatio && macLine) return true;
+  if (!hasWd) return macLine;
+  // A precise pixel scroll can land on a 120 tick after scaling. Keep
+  // those events on the accumulation path unless they are a mouse line.
+  if (macRatio) return false;
+  const ticks = Math.abs(wd) * dpr / WHEEL_TICK;
   const nearest = Math.round(ticks);
   return nearest >= 1 && Math.abs(ticks - nearest) <= 0.15;
 }
