@@ -89,7 +89,8 @@ function tempColor(t) {
 
 // Heat view paints every cell. A 1°C lookup keeps the large grid
 // responsive instead of recomputing the gradient per pixel.
-const HEAT_LO = -500, HEAT_HI = 1500;
+// tempColor reaches white at 1700°C; colder than -270°C is already full cryo.
+const HEAT_LO = -500, HEAT_HI = 1700;
 const heatLut = new Uint32Array(HEAT_HI - HEAT_LO + 1);
 
 function heatRegion(t) {
