@@ -24,6 +24,14 @@ No build step, no dependencies — plain canvas + JavaScript.
   presets still use it as a rotor pivot.
 - Heat view maps temperature regions (cryo → white hot) with a legend.
 - Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
+- Mouse brush controls on the canvas: scroll the wheel to change brush
+  size (radii 1–24; the bottom-bar number is the diameter, default 25).
+  Right-click cycles brush shape: filled circle, rectangle drag, then
+  line. Middle-click copies the material under the cursor (eyedropper)
+  and does not change the sim. A white outline follows the cursor so
+  the current size is visible. Material-strip right-click and long-press
+  still set the right-button material. These are mouse controls; touch
+  painting on phones is unchanged.
 
 ## v0.1 (Stage 1)
 

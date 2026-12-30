@@ -29,6 +29,7 @@ const S = (p) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 let leftMat = 2, rightMat = 10;   // Steel, Water
 let tool = "paint";               // paint | heat | cool | ignite | erase | unlock
 let shape = "brush";              // brush | rect | line
+const SHAPES = ["brush", "rect", "line"];
 const BR = [1, 2, 3, 5, 8, 12, 16, 24]; // brush radii; button shows diameter
 let bi = 5;                       // radius 12 (diameter 25, the old default)
 let viewMode = "normal";          // normal | heat | pressure | radiation
@@ -228,6 +229,57 @@ function preview() {
   octx.stroke();
 }
 
+// Hover outline so brush size is visible before a stroke. Rect / line
+// keep their drag preview; the circle still shows the stroke width.
+function drawCursor() {
+  if (down && shape !== "brush") return;
+  octx.clearRect(0, 0, SIM_W, SIM_H);
+  if (!sIn(mx, my)) return;
+  octx.strokeStyle = "#fff";
+  octx.lineWidth = 1;
+  octx.beginPath();
+  octx.arc(mx + 0.5, my + 0.5, BR[bi] + 0.5, 0, Math.PI * 2);
+  octx.stroke();
+}
+
+function syncBrush() {
+  const el = document.getElementById("br");
+  if (el) el.textContent = BR[bi] * 2 + 1;
+}
+
+function nudgeBrush(dir) {
+  bi = Math.max(0, Math.min(BR.length - 1, bi + dir));
+  syncBrush();
+  drawCursor();
+}
+
+function cycleShape() {
+  const i = SHAPES.indexOf(shape);
+  shape = SHAPES[(i + 1) % SHAPES.length];
+  if (typeof syncShape === "function") syncShape();
+  drawCursor();
+}
+
+function pickMaterial() {
+  if (!sIn(mx, my)) return;
+  const id = sim.mat[sIdx(mx, my)];
+  if (!MATERIALS[id]) return;
+  leftMat = id;
+  tool = "paint";
+  const name = MATERIALS[id].name;
+  for (let n = 0; n < CATEGORIES.length; n++) {
+    if (CATEGORIES[n].items.includes(name) && cat !== n) {
+      cat = n;
+      catBtns.forEach((x, k) => x.classList.toggle("on", k === n));
+      strip();
+      break;
+    }
+  }
+  mark();
+  syncUnlock();
+  syncSel();
+}
+
 function commitShape(matId) {
   if (shape === "line") { strokeBrush(ax, ay, mx, my, matId); return; }
   const x0 = Math.max(0, Math.min(ax, mx)), x1 = Math.min(SIM_W - 1, Math.max(ax, mx));
@@ -253,7 +305,33 @@ function updateInfo() {
 }
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("auxclick", (e) => e.preventDefault());
+canvas.addEventListener("mousedown", (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (e.deltaY < 0) nudgeBrush(1);
+  else if (e.deltaY > 0) nudgeBrush(-1);
+}, { passive: false });
 canvas.addEventListener("pointerdown", (e) => {
+  // Mouse-only extras: right click cycles shape, middle click eyedrops.
+  // Touch / pen still paint, erase, and drag as before.
+  if (e.pointerType === "mouse" && e.button === 2) {
+    e.preventDefault();
+    [mx, my] = canvasCell(e);
+    cycleShape();
+    updateInfo();
+    return;
+  }
+  if (e.pointerType === "mouse" && e.button === 1) {
+    e.preventDefault();
+    [mx, my] = canvasCell(e);
+    pickMaterial();
+    updateInfo();
+    drawCursor();
+    return;
+  }
   down = true;
   btn = e.button === 2 ? rightMat : leftMat;
   canvas.setPointerCapture(e.pointerId);
@@ -265,8 +343,8 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   const [x, y] = canvasCell(e);
   mx = x; my = y;
-  if (!down) { updateInfo(); return; }
-  if (shape === "brush") { strokeBrush(lx, ly, x, y, btn); lx = x; ly = y; }
+  if (!down) { updateInfo(); drawCursor(); return; }
+  if (shape === "brush") { strokeBrush(lx, ly, x, y, btn); lx = x; ly = y; drawCursor(); }
   else preview();
   updateInfo();
 });
@@ -274,8 +352,11 @@ addEventListener("pointerup", () => {
   if (!down) return;
   down = false;
   if (shape !== "brush") { commitShape(btn); octx.clearRect(0, 0, SIM_W, SIM_H); }
+  drawCursor();
 });
-canvas.addEventListener("pointerleave", () => { if (!down) { mx = -1; my = -1; } });
+canvas.addEventListener("pointerleave", () => {
+  if (!down) { mx = -1; my = -1; octx.clearRect(0, 0, SIM_W, SIM_H); }
+});
 
 // --- Sidebar + material strip ----------------------------------------------
 const ICONS = {
@@ -418,7 +499,8 @@ document.getElementById("unlockBtn").onclick = () => {
 syncSel();
 document.getElementById("br").onclick = function () {
   bi = (bi + 1) % BR.length;
-  this.textContent = BR[bi] * 2 + 1;
+  syncBrush();
+  drawCursor();
 };
 document.getElementById("wind").onclick = function () {
   sim.windDir = (sim.windDir + 1) % 4;
