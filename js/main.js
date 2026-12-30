@@ -311,16 +311,41 @@ canvas.addEventListener("auxclick", (e) => e.preventDefault());
 canvas.addEventListener("mousedown", (e) => {
   if (e.button === 1) e.preventDefault();
 });
-// Wheel notches vary by browser (often 40–120 px, a few px on some
-// macOS / scaled mice, or 3 lines). Small trackpad bursts accumulate;
-// a discrete notch, including a small isolated pixel delta, is one step.
-let wheelAcc = 0, wheelSign = 0, wheelLast = 0;
+// Wheel notches vary by browser (often about 120 px or 3 lines, and a
+// few px on some macOS mice). A notched wheel reports a wheelDelta tick
+// near 120 and moves one size step. Continuous pixel deltas accumulate,
+// including when a trackpad gesture pauses. One leftover small pixel
+// event still counts as a notch after the stream ends.
+let wheelAcc = 0, wheelSign = 0, wheelBurst = 0, wheelStepped = false, wheelTimer = 0;
 const WHEEL_NOTCH_PX = 40;
-const WHEEL_IDLE_MS = 80;
+const WHEEL_STREAM_MS = 160;
+const WHEEL_TICK = 120;
 function wheelPixels(e) {
   if (e.deltaMode === 1) return e.deltaY * 16;
   if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 800);
   return e.deltaY;
+}
+function wheelTick(e) {
+  const wd = e.wheelDeltaY;
+  if (typeof wd !== "number" || !isFinite(wd) || !wd) return false;
+  const ticks = Math.abs(wd) * (window.devicePixelRatio || 1) / WHEEL_TICK;
+  const nearest = Math.round(ticks);
+  return nearest >= 1 && Math.abs(ticks - nearest) <= 0.15;
+}
+function resetWheel() {
+  if (wheelTimer) { clearTimeout(wheelTimer); wheelTimer = 0; }
+  wheelAcc = 0;
+  wheelBurst = 0;
+  wheelStepped = false;
+}
+function flushWheel() {
+  wheelTimer = 0;
+  if (wheelBurst === 1 && !wheelStepped && wheelAcc) {
+    nudgeBrush(wheelSign < 0 ? 1 : -1);
+  }
+  wheelAcc = 0;
+  wheelBurst = 0;
+  wheelStepped = false;
 }
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -330,22 +355,23 @@ canvas.addEventListener("wheel", (e) => {
   const dy = wheelPixels(e);
   if (!dy) return;
   const sign = dy > 0 ? 1 : -1;
-  if (wheelSign && sign !== wheelSign) wheelAcc = 0;
+  if (wheelSign && sign !== wheelSign) resetWheel();
   wheelSign = sign;
   const step = sign < 0 ? 1 : -1; // scroll up grows the brush
-  const now = performance.now();
-  const idle = now - wheelLast > WHEEL_IDLE_MS;
-  wheelLast = now;
-  if (e.deltaMode !== 0 || Math.abs(dy) >= WHEEL_NOTCH_PX || idle) {
-    wheelAcc = 0;
+  if (e.deltaMode !== 0 || wheelTick(e)) {
+    resetWheel();
     nudgeBrush(step);
     return;
   }
+  wheelBurst++;
   wheelAcc += dy;
-  if (Math.abs(wheelAcc) >= WHEEL_NOTCH_PX) {
+  while (Math.abs(wheelAcc) >= WHEEL_NOTCH_PX) {
     nudgeBrush(step);
     wheelAcc -= sign * WHEEL_NOTCH_PX;
+    wheelStepped = true;
   }
+  if (wheelTimer) clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(flushWheel, WHEEL_STREAM_MS);
 }, { passive: false });
 canvas.addEventListener("pointerdown", (e) => {
   // Mouse-only extras: right click cycles shape, middle click eyedrops.

@@ -26,8 +26,9 @@ No build step, no dependencies — plain canvas + JavaScript.
 - Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
 - Mouse brush controls on the canvas: scroll the wheel to change brush
   size (radii 1–24; the bottom-bar number is the diameter, default 25).
-  One mouse-wheel notch moves one size step; small trackpad deltas
-  accumulate. Ctrl-wheel and pinch-zoom do not change brush size.
+  One mouse-wheel notch moves one size step, including a small notch.
+  Trackpad and other continuous pixel scrolling accumulate, including
+  across short pauses. Ctrl-wheel and pinch-zoom do not change brush size.
   Right-click cycles brush shape: filled circle, rectangle drag, then
   line. On macOS, Control-click is the secondary click and also cycles
   shape. Canvas right-click does not paint. Middle-click
