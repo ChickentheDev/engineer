@@ -328,6 +328,9 @@ function wheelPixels(e) {
 function wheelTick(e) {
   const wd = e.wheelDeltaY;
   if (typeof wd !== "number" || !isFinite(wd) || !wd) return false;
+  // Trackpads often report wheelDeltaY near -3 * deltaY. That can land
+  // on a 120 tick after devicePixelRatio scaling, so it is not a mouse notch.
+  if (e.deltaMode === 0 && Math.abs(wd + 3 * e.deltaY) <= 2) return false;
   const ticks = Math.abs(wd) * (window.devicePixelRatio || 1) / WHEEL_TICK;
   const nearest = Math.round(ticks);
   return nearest >= 1 && Math.abs(ticks - nearest) <= 0.15;
@@ -346,6 +349,11 @@ function flushWheel() {
   wheelAcc = 0;
   wheelBurst = 0;
   wheelStepped = false;
+}
+function settleWheel() {
+  if (!wheelTimer) return;
+  clearTimeout(wheelTimer);
+  flushWheel();
 }
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -374,6 +382,9 @@ canvas.addEventListener("wheel", (e) => {
   wheelTimer = setTimeout(flushWheel, WHEEL_STREAM_MS);
 }, { passive: false });
 canvas.addEventListener("pointerdown", (e) => {
+  // A small pixel notch waits briefly so a trackpad stream can accumulate.
+  // Apply that pending step before the stroke uses the brush size.
+  settleWheel();
   // Mouse-only extras: right click cycles shape, middle click eyedrops.
   // Touch / pen still paint, erase, and drag as before.
   // macOS Chrome/Safari report Control-click as button 0 with ctrlKey.
@@ -562,6 +573,7 @@ document.getElementById("unlockBtn").onclick = () => {
 };
 syncSel();
 document.getElementById("br").onclick = function () {
+  settleWheel();
   bi = (bi + 1) % BR.length;
   syncBrush();
   drawCursor();
