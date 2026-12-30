@@ -10,6 +10,21 @@ when you push them past their tolerances.
 Play it in the browser: open `Index.html` (or GitHub Pages once enabled).
 No build step, no dependencies — plain canvas + JavaScript.
 
+## Physics, heat, unlock (current)
+
+- Desktop grid long side is 1200 cells (phones stay at 800). Idle 16×16
+  chunks skip heat and pressure work so the larger grid stays usable.
+- Ambient heat (toggle, default on, key U): cells exchange with a 20°C
+  bath. Ice spawns at −8°C and melts to water only after it warms past 0°C.
+- Melt is per material: metals, ice, sand, quartz, glass, and radioactive
+  powders melt into their molten forms. Wall, wood, ceramic, graphite,
+  carbides, ash, debris, insulation, nozzle, vac, and bearing stay solid.
+- **Unlock** (bottom bar, or Tools → Unlock) frees a connected solid from
+  the grid so the piece falls and slides. Bearing is no longer paintable;
+  presets still use it as a rotor pivot.
+- Heat view maps temperature regions (cryo → white hot) with a legend.
+- Powders and liquids pick up fall speed; liquids spread farther.
+
 ## v0.1 (Stage 1)
 
 - Grid sim: 800×450 landscape / 450×800 portrait (canvas backing

@@ -1,24 +1,24 @@
 // Engineer — Stage 1 simulation core + Stage 2 (engines: airflow,
-// oxygen combustion, wind, vacuum).
+// oxygen combustion, wind, vacuum) + ambient heat, melt rules, unlock.
 // A Powder Toy-style cellular automaton on a fixed grid.
 // Each cell has a material, a temperature (Celsius) and a pressure
 // (sim units; ambient air = 0). Per tick:
-//   1. heat conduction between neighbours + slow cooling to ambient
+//   1. heat conduction between neighbours + ambient-heat exchange
 //   2. pressure diffusion + decay
 //   3. material transitions (melt / freeze / boil / condense / ignite / shatter)
 //      + fire/oxygen combustion, wind pressure, vacuum, life expiry
 //   4. movement: pressure pushes loose material downwind, then powders
-//      fall, liquids flow, gases rise (wind flows in the wind direction)
+//      fall, liquids flow, gases rise; unlocked solids fall as rigid items
 //
 // Bare globals, classic script, like Pressure Point — no modules, no build.
 
 // Grid size fills the stage exactly: the grid's aspect matches the
 // stage's aspect (the area left after the sidebar, top bar, strip and
 // bottom bar), so the canvas fills the stage with no black border.
-// The long side stays ~800 cells. Measured from the real stage element
-// (which already accounts for the sidebar width, safe-area insets and
-// the bars); falls back to the window size if the stage isn't in the
-// DOM (e.g. a test harness loading the sim standalone).
+// Desktop long side is 1200 cells (was 800). Phones stay at 800 so a
+// large grid does not stall a small device. Measured from the real
+// stage element; falls back to the window size if the stage isn't in
+// the DOM (e.g. a test harness loading the sim standalone).
 function stageSize() {
   const el = document.getElementById("stage");
   if (el) {
@@ -30,34 +30,71 @@ function stageSize() {
 }
 const [STAGE_W, STAGE_H] = stageSize();
 const STAGE_ASPECT = STAGE_W / STAGE_H;
+const SIM_LONG = (Math.min(STAGE_W, STAGE_H) < 500) ? 800 : 1200;
 let SIM_W, SIM_H;
 if (STAGE_ASPECT >= 1) {
-  SIM_W = 800;
-  SIM_H = Math.max(200, Math.min(800, Math.round(800 / STAGE_ASPECT)));
+  SIM_W = SIM_LONG;
+  SIM_H = Math.max(240, Math.min(SIM_LONG, Math.round(SIM_LONG / STAGE_ASPECT)));
 } else {
-  SIM_H = 800;
-  SIM_W = Math.max(200, Math.min(800, Math.round(800 * STAGE_ASPECT)));
+  SIM_H = SIM_LONG;
+  SIM_W = Math.max(240, Math.min(SIM_LONG, Math.round(SIM_LONG * STAGE_ASPECT)));
 }
 const SIM_PORTRAIT = STAGE_ASPECT < 1;
 const AMBIENT_TEMP = 20;
+const SIM_N = SIM_W * SIM_H;
+const CHUNK = 16;
+const CHUNK_COLS = Math.ceil(SIM_W / CHUNK);
+const CHUNK_ROWS = Math.ceil(SIM_H / CHUNK);
 
 const sim = {
-  mat: new Uint8Array(SIM_W * SIM_H),      // material id per cell
-  temp: new Float32Array(SIM_W * SIM_H),   // Celsius
-  press: new Float32Array(SIM_W * SIM_H),  // sim pressure units
-  rad: new Float32Array(SIM_W * SIM_H),    // radiation field (dose rate)
-  pressPrev: new Float32Array(SIM_W * SIM_H), // pressure last tick (adiabatic)
-  life: new Uint8Array(SIM_W * SIM_H),     // remaining life for fire/smoke
-  moved: new Uint8Array(SIM_W * SIM_H),    // moved-this-tick flag
+  mat: new Uint8Array(SIM_N),      // material id per cell
+  temp: new Float32Array(SIM_N),   // Celsius
+  press: new Float32Array(SIM_N),  // sim pressure units
+  rad: new Float32Array(SIM_N),    // radiation field (dose rate)
+  pressPrev: new Float32Array(SIM_N), // pressure last tick (adiabatic)
+  life: new Uint8Array(SIM_N),     // remaining life for fire/smoke
+  moved: new Uint8Array(SIM_N),    // moved-this-tick flag
+  free: new Uint8Array(SIM_N),     // 1 = unlocked solid, free to fall
+  vy: new Float32Array(SIM_N),     // fall speed for powders / liquids
+  chunkBusy: new Uint8Array(CHUNK_COLS * CHUNK_ROWS),
   tick: 0,
   running: true,
-  ambient: true, // heat drifts back to ambient; the UI can turn it off
+  ambient: true, // ambient heat bath; the UI can turn it off
   windDir: 0, // global wind direction: 0 right, 1 down, 2 left, 3 up
   thrust: 0, // computed thrust this tick (game units; see bell nozzle)
   nozzles: [], // registered bell nozzles {chamber, throat, exit, dir, widths}
   pressActive: false, // any nonzero pressure (skip the adiabatic pass when idle)
   radActive: false, // any nonzero radiation (skip the radiation pass when idle)
+  freeCount: 0, // unlocked solid cells (skip the free-body pass when 0)
 };
+
+function sChunkAt(x, y) {
+  return ((y / CHUNK) | 0) * CHUNK_COLS + ((x / CHUNK) | 0);
+}
+
+function sMarkChunks() {
+  const busy = sim.chunkBusy;
+  busy.fill(0);
+  const mat = sim.mat, temp = sim.temp, press = sim.press;
+  const n = SIM_N;
+  for (let i = 0; i < n; i++) {
+    if (mat[i] !== 0 || press[i] !== 0 || temp[i] < 19.4 || temp[i] > 20.6) {
+      const x = i % SIM_W, y = (i / SIM_W) | 0;
+      busy[((y / CHUNK) | 0) * CHUNK_COLS + ((x / CHUNK) | 0)] = 1;
+    }
+  }
+}
+
+function sChunkIdle(x, y) {
+  const c = sChunkAt(x, y);
+  if (sim.chunkBusy[c]) return false;
+  const cx = (x / CHUNK) | 0, cy = (y / CHUNK) | 0;
+  if (cx + 1 < CHUNK_COLS && sim.chunkBusy[c + 1]) return false;
+  if (cy + 1 < CHUNK_ROWS && sim.chunkBusy[c + CHUNK_COLS]) return false;
+  if (cx > 0 && sim.chunkBusy[c - 1]) return false;
+  if (cy > 0 && sim.chunkBusy[c - CHUNK_COLS]) return false;
+  return true;
+}
 
 function sIdx(x, y) { return y * SIM_W + x; }
 function sIn(x, y) { return x >= 0 && x < SIM_W && y >= 0 && y < SIM_H; }
@@ -66,10 +103,16 @@ function sIn(x, y) { return x >= 0 && x < SIM_W && y >= 0 && y < SIM_H; }
 function sSet(x, y, id) {
   if (!sIn(x, y)) return;
   const i = sIdx(x, y);
+  if (sim.free[i]) { sim.free[i] = 0; sim.freeCount = Math.max(0, sim.freeCount - 1); }
   sim.mat[i] = id;
   sim.life[i] = 0;
+  sim.vy[i] = 0;
   const m = MATERIALS[id];
-  if (id === 16) { sim.temp[i] = 900; sim.life[i] = m.life; }       // fire
+  const spawn = MAT_SPAWN[id];
+  if (spawn === spawn) { // NaN !== NaN; spawnTemp overrides the defaults
+    sim.temp[i] = spawn;
+    if (m.life) sim.life[i] = m.life;
+  } else if (id === 16) { sim.temp[i] = 900; sim.life[i] = m.life; }       // fire
   else if (id === 3) sim.temp[i] = 1500;                              // molten steel
   else if (id === 5) sim.temp[i] = 1100;                              // molten copper
   else if (id === 9) sim.temp[i] = 1600;                              // molten glass
@@ -103,10 +146,14 @@ function sClear() {
   sim.rad.fill(0);
   sim.pressPrev.fill(0);
   sim.life.fill(0);
+  sim.free.fill(0);
+  sim.vy.fill(0);
+  sim.chunkBusy.fill(0);
   sim.thrust = 0;
   sim.nozzles.length = 0;
   sim.pressActive = false;
   sim.radActive = false;
+  sim.freeCount = 0;
   // Rotors live in rotors.js (loaded after sim.js); the typeof guard
   // keeps sClear safe for harnesses that load sim.js alone.
   if (typeof sClearRotors === "function") sClearRotors();
@@ -165,13 +212,17 @@ function sStep() {
   sim.tick++;
   const W = SIM_W, H = SIM_H;
   const mat = sim.mat, temp = sim.temp, press = sim.press, life = sim.life, rad = sim.rad;
+  sMarkChunks();
 
   // 1. Heat conduction — exchange with right and down neighbours only
   // (symmetric update, so each pair is handled once).
   // Fast path: an air-air pair both sitting at ambient temperature
-  // exchanges nothing worth computing, so skip it.
+  // exchanges nothing worth computing, so skip it. Idle 16×16 chunks
+  // (and their neighbours) skip the inner work entirely so a large
+  // empty grid stays cheap.
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
+      if (sChunkIdle(x, y)) { x += CHUNK - 1 - (x % CHUNK); continue; }
       const i = y * W + x;
       const ti = temp[i];
       const airAmbient = mat[i] === 0 && ti > 19.9 && ti < 20.1;
@@ -193,9 +244,24 @@ function sStep() {
           temp[i] += f; temp[j] -= f;
         }
       }
-      // Slow drift back to ambient temperature (off when the UI
-      // disables ambient heat).
-      if (sim.ambient) temp[i] += (AMBIENT_TEMP - temp[i]) * 0.002;
+      // Ambient heat: cells exchange with the 20°C bath. Air and cells
+      // exposed to air couple faster, so ice in open air warms and
+      // melts while a sealed block stays cold longer. Off when the UI
+      // disables ambient heat. Air already at ambient is a no-op.
+      if (sim.ambient) {
+        const tNow = temp[i];
+        if (!(mat[i] === 0 && tNow > 19.95 && tNow < 20.05)) {
+          let airN = 0;
+          if (mat[i] !== 0) {
+            if (x > 0 && mat[i - 1] === 0) airN++;
+            if (x + 1 < W && mat[i + 1] === 0) airN++;
+            if (y > 0 && mat[i - W] === 0) airN++;
+            if (y + 1 < H && mat[i + W] === 0) airN++;
+          }
+          const rate = mat[i] === 0 ? 0.006 : (0.0012 + airN * 0.0018);
+          temp[i] += (AMBIENT_TEMP - tNow) * rate;
+        }
+      }
     }
   }
 
@@ -206,6 +272,7 @@ function sStep() {
   let anyPress = false;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
+      if (!sim.pressActive && sChunkIdle(x, y)) { x += CHUNK - 1 - (x % CHUNK); continue; }
       const i = y * W + x;
       if (press[i] !== 0) anyPress = true;
       if (x + 1 < W) {
@@ -309,8 +376,11 @@ function sStep() {
       const m = MATERIALS[mat[i]];
       const t = temp[i];
       const id0 = mat[i]; // material before any transition this tick
-      if (m.meltPoint !== undefined && t > m.meltPoint && m.meltTo !== undefined) {
-        sSet(x, y, m.meltTo); temp[i] = t;
+      // Melt only when this material has a real molten product.
+      // noMelt / missing meltTo keeps Wall, ceramic, graphite, wood,
+      // carbides, nozzles and similar solids intact even when hot.
+      if (MAT_MELT_TO[id0] >= 0 && t > MAT_MELT_PT[id0]) {
+        sSet(x, y, MAT_MELT_TO[id0]); temp[i] = t;
       } else if (m.freezePoint !== undefined && t < m.freezePoint && m.freezeTo !== undefined) {
         sSet(x, y, m.freezeTo); temp[i] = t;
       } else if (m.boilPoint !== undefined && t > m.boilPoint && m.boilTo !== undefined) {
@@ -484,6 +554,9 @@ function sStep() {
       else if (m.cat === "gas") sMoveGas(x, y, i);
     }
   }
+
+  // 5. Unlocked solids fall as rigid connected items.
+  if (sim.freeCount > 0) sStepUnlocked();
 }
 
 // --- Bell nozzles + thrust -------------------------------------------------
@@ -607,6 +680,8 @@ function sSwap(a, b) {
   // must not leave a stale history behind (that read as a phantom
   // pressure jump and heated/cooled cells by hundreds of degrees).
   t = sim.pressPrev[a]; sim.pressPrev[a] = sim.pressPrev[b]; sim.pressPrev[b] = t;
+  t = sim.free[a]; sim.free[a] = sim.free[b]; sim.free[b] = t;
+  t = sim.vy[a]; sim.vy[a] = sim.vy[b]; sim.vy[b] = t;
   sim.moved[a] = 1; sim.moved[b] = 1;
 }
 
@@ -621,27 +696,206 @@ function sCanFallInto(a, b) {
 
 function sMovePowder(x, y, i) {
   const W = SIM_W;
-  const below = (y + 1 < SIM_H) ? i + W : -1;
-  if (below >= 0 && sCanFallInto(i, below)) { sSwap(i, below); return; }
+  // Gravity: powders pick up fall speed and can drop several cells in
+  // one tick through open air, then settle when they land.
+  let cy = y, ci = i;
+  sim.vy[ci] = Math.min(4, sim.vy[ci] + 0.45);
+  const steps = Math.max(1, sim.vy[ci] | 0);
+  for (let s = 0; s < steps; s++) {
+    if (cy + 1 >= SIM_H) { sim.vy[ci] = 0; break; }
+    const below = ci + W;
+    if (!sCanFallInto(ci, below)) { sim.vy[ci] = 0; break; }
+    sSwap(ci, below);
+    cy++; ci = below;
+  }
+  if (sim.moved[ci] && sim.vy[ci] > 0 && cy + 1 < SIM_H && sCanFallInto(ci, ci + W)) return;
   const dir = (sim.tick + x) % 2 === 0 ? -1 : 1;
   for (const dx of [dir, -dir]) {
-    const nx = x + dx, ny = y + 1;
+    const nx = (ci % W) + dx, ny = cy + 1;
     if (nx < 0 || nx >= W || ny >= SIM_H) continue;
     const j = ny * W + nx;
-    if (sCanFallInto(i, j)) { sSwap(i, j); return; }
+    if (sCanFallInto(ci, j)) { sSwap(ci, j); sim.vy[j] = 0; return; }
   }
 }
 
 function sMoveLiquid(x, y, i) {
   const W = SIM_W;
-  const below = (y + 1 < SIM_H) ? i + W : -1;
-  if (below >= 0 && sCanFallInto(i, below)) { sSwap(i, below); return; }
+  let cy = y, ci = i;
+  sim.vy[ci] = Math.min(3, sim.vy[ci] + 0.35);
+  const steps = Math.max(1, sim.vy[ci] | 0);
+  for (let s = 0; s < steps; s++) {
+    if (cy + 1 >= SIM_H) { sim.vy[ci] = 0; break; }
+    const below = ci + W;
+    if (!sCanFallInto(ci, below)) { sim.vy[ci] = 0; break; }
+    sSwap(ci, below);
+    cy++; ci = below;
+  }
   const dir = (sim.tick + x) % 2 === 0 ? -1 : 1;
-  for (const dx of [dir, -dir]) {
-    const nx = x + dx;
-    if (nx < 0 || nx >= W) continue;
-    const j = y * W + nx;
-    if (sCanFallInto(i, j)) { sSwap(i, j); return; }
+  // Liquids spread farther than one cell so pools level out.
+  for (let dist = 1; dist <= 3; dist++) {
+    for (const dx of [dir, -dir]) {
+      const nx = (ci % W) + dx * dist;
+      if (nx < 0 || nx >= W) continue;
+      // Don't jump through a wall: every cell between must be fall-into-able.
+      let blocked = false;
+      for (let k = 1; k < dist; k++) {
+        const mid = cy * W + ((ci % W) + dx * k);
+        if (!sCanFallInto(ci, mid) && sim.mat[mid] !== sim.mat[ci]) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      const j = cy * W + nx;
+      if (sCanFallInto(ci, j)) { sSwap(ci, j); return; }
+    }
+  }
+}
+
+// --- Unlock: free a grid-locked solid so it can fall --------------------
+// Solids stay glued to the grid until the Unlock tool marks them.
+// Unlock flood-fills the connected solid item (4-neighbour, not Wall /
+// static) and sets sim.free. Each tick a free cluster tries to fall,
+// then slide, as one rigid piece.
+const sUnlockSeen = new Uint8Array(SIM_N);
+const sUnlockQueue = [];
+
+function sCanUnlock(id) {
+  if (!id) return false;
+  const m = MATERIALS[id];
+  if (!m || m.cat === "static" || m.cat !== "solid") return false;
+  if (id === 63) return false; // Bearing stays a pivot
+  return true;
+}
+
+function sUnlockAt(x, y) {
+  if (!sIn(x, y)) return 0;
+  const start = sIdx(x, y);
+  if (!sCanUnlock(sim.mat[start])) return 0;
+  if (typeof sKillRotorAt === "function") sKillRotorAt(x, y);
+  sUnlockSeen.fill(0);
+  sUnlockQueue.length = 0;
+  sUnlockQueue.push(start);
+  sUnlockSeen[start] = 1;
+  let n = 0;
+  while (sUnlockQueue.length) {
+    const c = sUnlockQueue.pop();
+    if (!sim.free[c]) { sim.free[c] = 1; sim.freeCount++; }
+    n++;
+    const cx = c % SIM_W, cy = (c / SIM_W) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      if (!sIn(nx, ny)) continue;
+      const j = sIdx(nx, ny);
+      if (sUnlockSeen[j] || !sCanUnlock(sim.mat[j])) continue;
+      sUnlockSeen[j] = 1;
+      sUnlockQueue.push(j);
+    }
+  }
+  return n;
+}
+
+function sClusterCanShift(cells, dx, dy) {
+  const set = sUnlockSeen; // reused: 1 = in this cluster
+  for (let k = 0; k < cells.length; k++) {
+    const c = cells[k];
+    const nx = (c % SIM_W) + dx, ny = ((c / SIM_W) | 0) + dy;
+    if (!sIn(nx, ny)) return false;
+    const j = ny * SIM_W + nx;
+    if (set[j]) continue;
+    const t = sim.mat[j];
+    if (t === 0) continue;
+    const cat = MATERIALS[t].cat;
+    if (cat === "gas") continue;
+    return false;
+  }
+  return true;
+}
+
+function sShiftCluster(cells, dx, dy) {
+  // Move bottom-up when falling so destination cells are vacated first
+  // if they belong to the same cluster... actually destinations inside
+  // the cluster are handled by moving into a scratch copy.
+  const n = cells.length;
+  const mats = new Uint8Array(n), lives = new Uint8Array(n);
+  const temps = new Float32Array(n), press = new Float32Array(n), pprev = new Float32Array(n);
+  const vys = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    mats[k] = sim.mat[c]; temps[k] = sim.temp[c]; press[k] = sim.press[c];
+    pprev[k] = sim.pressPrev[c]; lives[k] = sim.life[c]; vys[k] = sim.vy[c];
+  }
+  // Displace loose material sitting in destination cells.
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    const nx = (c % SIM_W) + dx, ny = ((c / SIM_W) | 0) + dy;
+    const j = ny * SIM_W + nx;
+    if (sUnlockSeen[j]) continue;
+    if (sim.mat[j] !== 0 && MATERIALS[sim.mat[j]].cat === "gas") {
+      // Gas is overwritten; it will refill from neighbours next ticks.
+      sim.mat[j] = 0;
+    }
+  }
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    sim.free[c] = 0;
+    sim.mat[c] = 0; sim.temp[c] = AMBIENT_TEMP; sim.press[c] = 0;
+    sim.pressPrev[c] = 0; sim.life[c] = 0; sim.vy[c] = 0;
+  }
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    const nx = (c % SIM_W) + dx, ny = ((c / SIM_W) | 0) + dy;
+    const j = ny * SIM_W + nx;
+    sim.mat[j] = mats[k]; sim.temp[j] = temps[k]; sim.press[j] = press[k];
+    sim.pressPrev[j] = pprev[k]; sim.life[j] = lives[k]; sim.vy[j] = vys[k];
+    sim.free[j] = 1; sim.moved[j] = 1;
+  }
+}
+
+function sStepUnlocked() {
+  sUnlockSeen.fill(0);
+  const clusters = [];
+  for (let i = 0; i < SIM_N; i++) {
+    if (!sim.free[i] || sUnlockSeen[i] || !sCanUnlock(sim.mat[i])) {
+      if (sim.free[i] && !sCanUnlock(sim.mat[i])) {
+        sim.free[i] = 0; sim.freeCount = Math.max(0, sim.freeCount - 1);
+      }
+      continue;
+    }
+    const cells = [];
+    sUnlockQueue.length = 0;
+    sUnlockQueue.push(i);
+    sUnlockSeen[i] = 1;
+    while (sUnlockQueue.length) {
+      const c = sUnlockQueue.pop();
+      cells.push(c);
+      const cx = c % SIM_W, cy = (c / SIM_W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy;
+        if (!sIn(nx, ny)) continue;
+        const j = sIdx(nx, ny);
+        if (sUnlockSeen[j] || !sim.free[j] || !sCanUnlock(sim.mat[j])) continue;
+        sUnlockSeen[j] = 1;
+        sUnlockQueue.push(j);
+      }
+    }
+    clusters.push(cells);
+  }
+  // Fall lowest clusters first so a stack of unlocked pieces can settle.
+  clusters.sort((a, b) => {
+    let ay = 0, by = 0;
+    for (const c of a) ay = Math.max(ay, (c / SIM_W) | 0);
+    for (const c of b) by = Math.max(by, (c / SIM_W) | 0);
+    return by - ay;
+  });
+  for (const cells of clusters) {
+    sUnlockSeen.fill(0);
+    for (const c of cells) sUnlockSeen[c] = 1;
+    let dy = 1, dx = 0;
+    if (!sClusterCanShift(cells, 0, 1)) {
+      const dir = (sim.tick & 1) ? 1 : -1;
+      if (sClusterCanShift(cells, dir, 1)) { dx = dir; dy = 1; }
+      else if (sClusterCanShift(cells, -dir, 1)) { dx = -dir; dy = 1; }
+      else continue;
+    }
+    sShiftCluster(cells, dx, dy);
   }
 }
 
