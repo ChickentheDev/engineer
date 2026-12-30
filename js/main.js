@@ -311,10 +311,12 @@ canvas.addEventListener("auxclick", (e) => e.preventDefault());
 canvas.addEventListener("mousedown", (e) => {
   if (e.button === 1) e.preventDefault();
 });
-// Wheel notches vary by browser (often 40–120 px, or 3 lines). Small
-// trackpad deltas accumulate; a notch-sized move is exactly one step.
-let wheelAcc = 0, wheelSign = 0;
+// Wheel notches vary by browser (often 40–120 px, a few px on some
+// macOS / scaled mice, or 3 lines). Small trackpad bursts accumulate;
+// a discrete notch, including a small isolated pixel delta, is one step.
+let wheelAcc = 0, wheelSign = 0, wheelLast = 0;
 const WHEEL_NOTCH_PX = 40;
+const WHEEL_IDLE_MS = 80;
 function wheelPixels(e) {
   if (e.deltaMode === 1) return e.deltaY * 16;
   if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 800);
@@ -331,7 +333,10 @@ canvas.addEventListener("wheel", (e) => {
   if (wheelSign && sign !== wheelSign) wheelAcc = 0;
   wheelSign = sign;
   const step = sign < 0 ? 1 : -1; // scroll up grows the brush
-  if (e.deltaMode !== 0 || Math.abs(dy) >= WHEEL_NOTCH_PX) {
+  const now = performance.now();
+  const idle = now - wheelLast > WHEEL_IDLE_MS;
+  wheelLast = now;
+  if (e.deltaMode !== 0 || Math.abs(dy) >= WHEEL_NOTCH_PX || idle) {
     wheelAcc = 0;
     nudgeBrush(step);
     return;
@@ -346,7 +351,10 @@ canvas.addEventListener("pointerdown", (e) => {
   // Mouse-only extras: right click cycles shape, middle click eyedrops.
   // Touch / pen still paint, erase, and drag as before.
   // macOS Chrome/Safari report Control-click as button 0 with ctrlKey.
-  const secondary = e.button === 2 || (e.button === 0 && e.ctrlKey);
+  // On Windows and Linux, Control-click is still a primary paint click.
+  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || "")
+    || /Mac OS X|Macintosh/.test(navigator.userAgent || "");
+  const secondary = e.button === 2 || (apple && e.button === 0 && e.ctrlKey);
   if (e.pointerType === "mouse" && secondary) {
     e.preventDefault();
     [mx, my] = canvasCell(e);

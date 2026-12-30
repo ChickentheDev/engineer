@@ -28,8 +28,9 @@ No build step, no dependencies — plain canvas + JavaScript.
   size (radii 1–24; the bottom-bar number is the diameter, default 25).
   One mouse-wheel notch moves one size step; small trackpad deltas
   accumulate. Ctrl-wheel and pinch-zoom do not change brush size.
-  Right-click (or Control-click) cycles brush shape: filled circle,
-  rectangle drag, then line. Canvas right-click does not paint. Middle-click
+  Right-click cycles brush shape: filled circle, rectangle drag, then
+  line. On macOS, Control-click is the secondary click and also cycles
+  shape. Canvas right-click does not paint. Middle-click
   copies a palette material under the cursor (eyedropper) and does not
   change the sim. Sampling Air, Bearing, or decay particles leaves the
   current material unchanged. A white outline follows the cursor so
@@ -56,8 +57,8 @@ No build step, no dependencies — plain canvas + JavaScript.
 - Left and right materials: click a strip material for the left
   material, long-press or strip right-click to set the right material
   (red border = left, blue border = right). Canvas left-click paints
-  the left material. Canvas right-click or Control-click cycles brush
-  shape and does not paint the right material.
+  the left material. Canvas right-click cycles brush shape and does
+  not paint the right material. On macOS, Control-click does the same.
 - Layout (Powder Toy style): the sandbox fills the screen with an icon
   sidebar on the right — Solids / Powders / Liquids / Gases / Tools
   (tap to see the materials in the strip below), a top bar for the view
