@@ -195,6 +195,8 @@ function applyCell(x, y, matId) {
   } else if (tool === "ignite") {
     sIgnite(x, y);
   } else if (tool === "unlock") {
+    // One cell only. applyBrush / strokeBrush / commitShape already
+    // visit the current circle, rectangle, or line footprint.
     sUnlockAt(x, y);
   }
 }
@@ -583,7 +585,7 @@ bar.innerHTML =
   ib('<path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/>', "clear") +
   ib('<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>', "furnace") +
   '<div class="b" id="br">' + (BR[bi] * 2 + 1) + "</div>" +
-  '<div class="b" id="unlockBtn" title="Unlock a solid so it can fall freely">Unlock</div>' +
+  '<div class="b" id="unlockBtn" title="Unlock solids under the current brush so they can fall freely">Unlock</div>' +
   '<div class="b" id="sel"></div>' +
   '<div class="b" id="wind" title="Wind direction">' + WIND_ARROWS[sim.windDir] + "</div>" +
   ib('<rect x="5" y="7" width="14" height="10"/>', "tr") +

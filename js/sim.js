@@ -743,9 +743,11 @@ function sMoveLiquid(x, y, i) {
 
 // --- Unlock: free a grid-locked solid so it can fall --------------------
 // Solids stay glued to the grid until the Unlock tool marks them.
-// Unlock flood-fills the connected solid item (4-neighbour, not Wall /
-// static) and sets sim.free. Each tick a free cluster tries to fall,
-// then slide, as one rigid piece.
+// Unlock marks one cell. The UI applies that to every cell in the
+// current brush footprint (circle, rectangle, or line). Cells outside
+// that footprint stay locked, even when they belong to the same
+// connected piece. Each tick a free cluster of 4-neighbour unlocked
+// cells tries to fall, then slide, as one rigid piece.
 const sUnlockSeen = new Uint16Array(SIM_N);
 let sUnlockGen = 1;
 const sUnlockQueue = [];
@@ -770,33 +772,14 @@ function sCanUnlock(id) {
 
 function sUnlockAt(x, y) {
   if (!sIn(x, y)) return 0;
-  const start = sIdx(x, y);
-  if (!sCanUnlock(sim.mat[start]) || sim.free[start]) return 0;
-  sUnlockResetSeen();
-  sUnlockQueue.length = 0;
-  sUnlockQueue.push(start);
-  sUnlockMark(start);
-  let n = 0;
-  while (sUnlockQueue.length) {
-    const c = sUnlockQueue.pop();
-    // A blade or bearing anywhere in the piece drops that rotor, even
-    // when the click landed on a solid that is merely touching it.
-    if (typeof sKillRotorAt === "function") {
-      sKillRotorAt(c % SIM_W, (c / SIM_W) | 0);
-    }
-    if (!sim.free[c]) { sim.free[c] = 1; sim.freeCount++; }
-    n++;
-    const cx = c % SIM_W, cy = (c / SIM_W) | 0;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = cx + dx, ny = cy + dy;
-      if (!sIn(nx, ny)) continue;
-      const j = sIdx(nx, ny);
-      if (sUnlockMarked(j) || !sCanUnlock(sim.mat[j])) continue;
-      sUnlockMark(j);
-      sUnlockQueue.push(j);
-    }
-  }
-  return n;
+  const i = sIdx(x, y);
+  if (!sCanUnlock(sim.mat[i]) || sim.free[i]) return 0;
+  // Unlocking a blade cell drops that rotor. Remaining locked blades
+  // can rebind on a later bind pass; unlocked cells stay free.
+  if (typeof sKillRotorAt === "function") sKillRotorAt(x, y);
+  sim.free[i] = 1;
+  sim.freeCount++;
+  return 1;
 }
 
 function sClusterDestOpen(c, j) {
