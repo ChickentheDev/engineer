@@ -126,8 +126,11 @@ No build step, no dependencies — plain canvas + JavaScript.
   is erased and the next bind pass runs. The default brush (diameter
   25) reaches the Bearing hub from a demo blade tip and also erases
   a solid painted against the hub, so the wheel cannot rebind.
-  Cycle the brush down, then erase an outer blade without touching
-  the hub or the new solid. Rebinding also drops the demo wind feed.
+  Select a smaller brush before painting the new solid. The default
+  brush fills the gaps around every blade, and even the smallest
+  brush erases part of that fill when it reaches a blade. Then erase
+  an outer blade without touching the hub or the new solid.
+  Rebinding also drops the demo wind feed.
   Solids against an unbound Bearing bind into a
   wheel that spins on pressure and liquid weight (a paddle wheel /
   turbine / fan). Torque comes from pressure and hydrostatic push on
