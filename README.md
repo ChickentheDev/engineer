@@ -19,9 +19,12 @@ No build step, no dependencies — plain canvas + JavaScript.
 - Melt is per material: metals, ice, sand, quartz, glass, and radioactive
   powders melt into their molten forms. Wall, wood, ceramic, graphite,
   carbides, ash, debris, insulation, nozzle, vac, and bearing stay solid.
-- **Unlock** (bottom bar, or Tools → Unlock) frees a connected solid from
-  the grid so the piece falls and slides. Bearing is no longer paintable;
-  presets still use it as a rotor pivot.
+- **Unlock** (bottom bar, or Tools → Unlock) frees only the solid cells
+  under the current brush: filled circle, rectangle drag, or line, at
+  the current size. Cells outside that footprint stay locked, even when
+  they are part of the same connected piece. Unlocked cells fall and
+  slide. Bearing is no longer paintable; presets still use it as a
+  rotor pivot.
 - Heat view maps temperature regions (cryo → white hot) with a legend.
 - Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
 - Mouse brush controls on the canvas: scroll the wheel to change brush
