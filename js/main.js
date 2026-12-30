@@ -263,7 +263,9 @@ function cycleShape() {
 function pickMaterial() {
   if (!sIn(mx, my)) return;
   const id = sim.mat[sIdx(mx, my)];
-  if (!MATERIALS[id]) return;
+  const m = MATERIALS[id];
+  // Palette-only: Air, Bearing, and decay particles stay unpaintable.
+  if (!m || !PAINTABLE.includes(m.name)) return;
   leftMat = id;
   tool = "paint";
   const name = MATERIALS[id].name;
@@ -309,15 +311,43 @@ canvas.addEventListener("auxclick", (e) => e.preventDefault());
 canvas.addEventListener("mousedown", (e) => {
   if (e.button === 1) e.preventDefault();
 });
+// Wheel notches vary by browser (often 40–120 px, or 3 lines). Small
+// trackpad deltas accumulate; a notch-sized move is exactly one step.
+let wheelAcc = 0, wheelSign = 0;
+const WHEEL_NOTCH_PX = 40;
+function wheelPixels(e) {
+  if (e.deltaMode === 1) return e.deltaY * 16;
+  if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 800);
+  return e.deltaY;
+}
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
-  if (e.deltaY < 0) nudgeBrush(1);
-  else if (e.deltaY > 0) nudgeBrush(-1);
+  // Pinch-zoom and Ctrl-wheel arrive with ctrlKey. Skip the size
+  // change; keep preventDefault so this matches the previous handler.
+  if (e.ctrlKey) return;
+  const dy = wheelPixels(e);
+  if (!dy) return;
+  const sign = dy > 0 ? 1 : -1;
+  if (wheelSign && sign !== wheelSign) wheelAcc = 0;
+  wheelSign = sign;
+  const step = sign < 0 ? 1 : -1; // scroll up grows the brush
+  if (e.deltaMode !== 0 || Math.abs(dy) >= WHEEL_NOTCH_PX) {
+    wheelAcc = 0;
+    nudgeBrush(step);
+    return;
+  }
+  wheelAcc += dy;
+  if (Math.abs(wheelAcc) >= WHEEL_NOTCH_PX) {
+    nudgeBrush(step);
+    wheelAcc -= sign * WHEEL_NOTCH_PX;
+  }
 }, { passive: false });
 canvas.addEventListener("pointerdown", (e) => {
   // Mouse-only extras: right click cycles shape, middle click eyedrops.
   // Touch / pen still paint, erase, and drag as before.
-  if (e.pointerType === "mouse" && e.button === 2) {
+  // macOS Chrome/Safari report Control-click as button 0 with ctrlKey.
+  const secondary = e.button === 2 || (e.button === 0 && e.ctrlKey);
+  if (e.pointerType === "mouse" && secondary) {
     e.preventDefault();
     [mx, my] = canvasCell(e);
     cycleShape();
