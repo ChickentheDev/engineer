@@ -315,7 +315,8 @@ canvas.addEventListener("mousedown", (e) => {
 // few px on some macOS mice). A notched wheel reports a wheelDelta tick
 // near 120 and moves one size step. Continuous pixel deltas accumulate,
 // including when a trackpad gesture pauses. One leftover small pixel
-// event still counts as a notch after the stream ends.
+// stream that stays under one step still changes the size once when
+// the gesture ends.
 let wheelAcc = 0, wheelSign = 0, wheelBurst = 0, wheelStepped = false, wheelTimer = 0;
 const WHEEL_NOTCH_PX = 40;
 const WHEEL_STREAM_MS = 160;
@@ -366,7 +367,10 @@ function resetWheel() {
 }
 function flushWheel() {
   wheelTimer = 0;
-  if (wheelBurst === 1 && !wheelStepped && wheelAcc) {
+  // A trackpad swipe or a burst of small Mac pixel deltas can end
+  // below the 40 px step. Apply one size step so that scroll still
+  // changes the brush, without jumping across the size list.
+  if (!wheelStepped && wheelAcc) {
     nudgeBrush(wheelSign < 0 ? 1 : -1);
   }
   wheelAcc = 0;
@@ -378,7 +382,10 @@ function settleWheel() {
   clearTimeout(wheelTimer);
   flushWheel();
 }
-canvas.addEventListener("wheel", (e) => {
+// Listen on the stage, not only the canvas. After a resize the canvas
+// can letterbox, and a wheel over the sandbox margin hits canvasWrap
+// instead of the canvas. Sidebar and strip stay outside the stage.
+stage.addEventListener("wheel", (e) => {
   e.preventDefault();
   // Pinch-zoom and Ctrl-wheel arrive with ctrlKey. Skip the size
   // change; keep preventDefault so this matches the previous handler.
