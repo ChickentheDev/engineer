@@ -818,17 +818,11 @@ function sClusterCanShift(cells, dx, dy) {
     if (!sClusterDestOpen(c, ny * SIM_W + nx)) return false;
   }
   if (dx !== 0 && dy !== 0) {
-    // No corner cutting: each cell needs one open orthogonal side.
-    // A side occupied by the same cluster counts as open, because the
-    // whole piece moves together. Requiring a clear sideways shift for
-    // the whole cluster leaves a piece stuck on a partial support.
-    for (let k = 0; k < cells.length; k++) {
-      const c = cells[k];
-      const x = c % SIM_W, y = (c / SIM_W) | 0;
-      const sideX = sIn(x + dx, y) && sClusterDestOpen(c, y * SIM_W + (x + dx));
-      const sideY = sIn(x, y + dy) && sClusterDestOpen(c, (y + dy) * SIM_W + x);
-      if (!sideX && !sideY) return false;
-    }
+    // A diagonal step is allowed only when the whole cluster could
+    // also take one orthogonal step. That lets a piece slide off a
+    // partial support, and it stops a piece from cutting between
+    // opposing blockers when neither sideways nor downward is clear.
+    if (!sClusterCanShift(cells, dx, 0) && !sClusterCanShift(cells, 0, dy)) return false;
   }
   return true;
 }
