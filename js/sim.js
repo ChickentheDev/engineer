@@ -818,14 +818,10 @@ function sClusterCanShift(cells, dx, dy) {
     if (!sClusterDestOpen(c, ny * SIM_W + nx)) return false;
   }
   if (dx !== 0 && dy !== 0) {
-    // No corner cutting: a diagonal step needs one open orthogonal side.
-    for (let k = 0; k < cells.length; k++) {
-      const c = cells[k];
-      const x = c % SIM_W, y = (c / SIM_W) | 0;
-      const sideX = sIn(x + dx, y) && sClusterDestOpen(c, y * SIM_W + (x + dx));
-      const sideY = sIn(x, y + dy) && sClusterDestOpen(c, (y + dy) * SIM_W + x);
-      if (!sideX && !sideY) return false;
-    }
+    // A rigid diagonal step needs one orthogonal shift clear for the
+    // whole cluster. Per-cell side checks let different cells squeeze
+    // through opposite blockers.
+    if (!sClusterCanShift(cells, dx, 0) && !sClusterCanShift(cells, 0, dy)) return false;
   }
   return true;
 }
@@ -868,13 +864,13 @@ function sShiftCluster(cells, dx, dy) {
     sim.pressPrev[j] = pprev[k]; sim.life[j] = lives[k]; sim.vy[j] = vys[k];
     sim.free[j] = 1; sim.moved[j] = 1;
   }
+  let vacant = 0;
   for (const [j, m, tt, pp, ppr, ll, vv] of displaced) {
     let dest = -1;
     if (sim.mat[j] === 0) dest = j;
     else {
-      for (let k = 0; k < n && dest < 0; k++) {
-        if (sim.mat[cells[k]] === 0) dest = cells[k];
-      }
+      while (vacant < n && sim.mat[cells[vacant]] !== 0) vacant++;
+      if (vacant < n) dest = cells[vacant];
     }
     if (dest < 0) continue;
     sim.mat[dest] = m; sim.temp[dest] = tt; sim.press[dest] = pp;

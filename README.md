@@ -119,17 +119,19 @@ No build step, no dependencies — plain canvas + JavaScript.
   visibly accelerates. Thrust readout in the FPS line (kN) while an
   engine fires. Player-built nozzles still flow gas through pressure,
   but only registered nozzles (presets) get a thrust meter.
-- **Rotors:** paint a **Bearing** (Devices) and put solids against it
-  — they bind into a wheel that spins on pressure and liquid weight
-  (a paddle wheel / turbine / fan). Torque comes from pressure and
-  hydrostatic push on the exposed blade faces; moving blades push air
-  ahead of them and suck it in behind, so a spinning fan actually
-  moves air. The demo turbine (`sDemoTurbine`, Library → Turbine Demo)
-  is a steel paddle wheel in a duct with a steady wind feed on its
-  upper half — a symmetric feed gives zero net torque, so only the
-  top half is driven. Erasing a bearing or a blade kills that rotor
-  (the next bind pass rebinds whatever is left). A blade that melts or
-  burns breaks its rotor the same way.
+- **Rotors:** Bearing is no longer paintable from Devices. Load a
+  rotor from the Library, such as **Turbine Demo**, which places a
+  Bearing hub with steel blades. Solids against a Bearing bind into a
+  wheel that spins on pressure and liquid weight (a paddle wheel /
+  turbine / fan). Torque comes from pressure and hydrostatic push on
+  the exposed blade faces; moving blades push air ahead of them and
+  suck it in behind, so a spinning fan actually moves air. The demo
+  turbine (`sDemoTurbine`, Library → Turbine Demo) is a steel paddle
+  wheel in a duct with a steady wind feed on its upper half — a
+  symmetric feed gives zero net torque, so only the top half is
+  driven. Erasing a bearing or a blade kills that rotor (the next
+  bind pass rebinds whatever is left). A blade that melts or burns
+  breaks its rotor the same way.
 - **Presets library (top-bar Library button):** five ready-made sims
   that actually run — **Furnace Test** (sealed chamber, light it and
   watch pressure climb), **I4 Engine + Turbo** (four 40×44 chambers

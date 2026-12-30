@@ -337,7 +337,7 @@ function strip() {
       let lp, fired = false;
       d.onpointerdown = () => {
         fired = false;
-        lp = setTimeout(() => { fired = true; rightMat = m.id; mark(); }, 450);
+        lp = setTimeout(() => { fired = true; rightMat = m.id; mark(); syncSel(); }, 450);
       };
       d.onpointerup = d.onpointerleave = d.onpointercancel = () => clearTimeout(lp);
       d.onclick = () => { if (!fired) { leftMat = m.id; tool = "paint"; mark(); syncUnlock(); syncSel(); } };
