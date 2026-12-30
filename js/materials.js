@@ -12,6 +12,13 @@
 // — only their relative order matters.
 // Molten materials freeze ~10 °C below their melt point — deliberate
 // hysteresis so pools don't flicker solid/liquid; real freeze = melt.
+//
+// Mass scale (shared with nozzle SI physics): 1 cell = 0.1 m on a side,
+// so one cell occupies 0.001 m³. Solid and liquid density is already
+// g/cm³, and 1 g/cm³ × 0.001 m³ = 1 kg, so a cell's mass in kilograms
+// equals its density value. Wall stays at the gameplay density 99.
+// Gas mass uses the same table; structural load ignores gases so an
+// inflated air column cannot fake a heavy weight.
 
 const MATERIALS = [
   // id 0 — Air (the background gas; "empty" cells are air)
@@ -276,7 +283,11 @@ const MATERIALS = [
 
 // Precomputed per-material lookups so the hot loops don't do object
 // property reads or string compares per cell.
+const CELL_SIZE_M = 0.1;
+const CELL_VOLUME_M3 = 0.001; // CELL_SIZE_M ** 3
+// kg per cell = density_g_cm3 * CELL_VOLUME_M3 * 1000 = density.
 const MAT_DENSITY = new Float32Array(MATERIALS.map((m) => m.density));
+const MAT_MASS = new Float32Array(MATERIALS.map((m) => m.density * CELL_VOLUME_M3 * 1000));
 const MAT_COND = new Float32Array(MATERIALS.map((m) => m.conductivity));
 const MAT_IS_GAS = new Uint8Array(MATERIALS.map((m) => (m.cat === "gas" ? 1 : 0)));
 const MAT_IS_SOLID = new Uint8Array(MATERIALS.map((m) => (m.cat === "solid" || m.cat === "static" ? 1 : 0)));

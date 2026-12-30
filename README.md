@@ -25,6 +25,14 @@ No build step, no dependencies — plain canvas + JavaScript.
   they are part of the same connected piece. Unlocked cells fall and
   slide. Bearing is no longer paintable; presets still use it as a
   rotor pivot.
+- **Weight:** each solid, liquid, and powder cell has mass from its
+  density and a 0.1 m cell (mass in kg equals the density value).
+  Unlocked clusters fall at a speed set by their density and press on
+  whatever is under them with that mass, including liquid or powder
+  resting in them. A heavier cluster can shove or tip a lighter
+  support. An off-centre or overloaded unlocked bowl can tip as it
+  fills. Locked ground takes the load and does not fall. The cursor
+  readout shows cell mass and the load on that cell.
 - Heat view maps temperature regions (cryo → white hot) with a legend.
 - Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
 - Mouse brush controls on the canvas: scroll the wheel to change brush

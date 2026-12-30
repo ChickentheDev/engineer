@@ -211,7 +211,7 @@ function sRotateRotor(r) {
       if (lq(g)) {
         let h = 1, xx = n % SIM_W, yy = ((n / SIM_W) | 0) - 1;
         while (yy >= 0 && h < 14 && lq(sim.mat[yy * SIM_W + xx])) { h++; yy--; }
-        q += MATERIALS[g].density * h * 0.7;
+        q += MAT_MASS[g] * h * 0.7;
       }
       tq += dx * (-q * oy) - dy * (-q * ox);
     });

@@ -305,7 +305,9 @@ function updateInfo() {
   const i = sIdx(mx, my);
   const m = MATERIALS[sim.mat[i]];
   const lock = sim.free[i] ? "Unlocked" : (m.cat === "solid" ? "Locked" : "");
-  infoEl.innerHTML = `${m.name}${lock ? " · " + lock : ""}, Temp: ${sim.temp[i].toFixed(0)}°C (${heatRegion(sim.temp[i])}), Pressure: ${sim.press[i].toFixed(1)}, Rad: ${sim.rad[i].toFixed(1)}<br>#${i}, X:${mx} Y:${my}`;
+  const mass = (typeof MAT_MASS !== "undefined" ? MAT_MASS[sim.mat[i]] : m.density);
+  const load = sim.load ? sim.load[i] : 0;
+  infoEl.innerHTML = `${m.name}${lock ? " · " + lock : ""}, Temp: ${sim.temp[i].toFixed(0)}°C (${heatRegion(sim.temp[i])}), Pressure: ${sim.press[i].toFixed(1)}, Rad: ${sim.rad[i].toFixed(1)}<br>Mass: ${mass.toFixed(2)} kg, Load: ${load.toFixed(1)} kg<br>#${i}, X:${mx} Y:${my}`;
 }
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
