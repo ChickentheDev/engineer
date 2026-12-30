@@ -20,7 +20,7 @@ const MATERIALS = [
 
   // id 1 — Wall (static, indestructible test material) // melt 9999 is deliberate gameplay, not a real material.
   { name: "Wall", color: [120, 124, 132], cat: "static", density: 99,
-    conductivity: 0.3, meltPoint: 9999 },
+    conductivity: 0.3, meltPoint: 9999, noMelt: true },
 
   // id 2 — Steel (strong, melts hot)
   { name: "Steel", color: [138, 143, 152], cat: "solid", density: 7.8,
@@ -39,12 +39,13 @@ const MATERIALS = [
     conductivity: 0.7, freezePoint: 1070, freezeTo: 4 },
 
   // id 6 — Ceramic (very heat resistant, but brittle: shatters under pressure)
+  // No meltTo: this sim has no molten ceramic, so ceramic stays solid.
   { name: "Ceramic", color: [232, 224, 208], cat: "solid", density: 3.9,
-    conductivity: 0.41, meltPoint: 2050, pressureTol: 65, breakTo: 7 },
+    conductivity: 0.41, meltPoint: 2050, pressureTol: 65, breakTo: 7, noMelt: true },
 
   // id 7 — Debris (ceramic shards, powder)
   { name: "Debris", color: [201, 189, 168], cat: "powder", density: 3.0,
-    conductivity: 0.41, meltPoint: 2050 },
+    conductivity: 0.41, meltPoint: 2050, noMelt: true },
 
   // id 8 — Sand (powder, melts to glass)
   { name: "Sand", color: [224, 192, 128], cat: "powder", density: 1.6,
@@ -54,9 +55,9 @@ const MATERIALS = [
   { name: "Molten Glass", color: [255, 176, 96], cat: "liquid", density: 2.2,
     conductivity: 0.15, freezePoint: 1400, freezeTo: 32 },
 
-  // id 10 — Water (liquid, boils to steam)
+  // id 10 — Water (liquid, boils to steam, freezes to ice below 0°C)
   { name: "Water", color: [58, 111, 216], cat: "liquid", density: 1.0,
-    conductivity: 0.13, boilPoint: 100, boilTo: 11 },
+    conductivity: 0.13, boilPoint: 100, boilTo: 11, freezePoint: 0, freezeTo: 15 },
 
   // id 11 — Steam (gas, condenses back to water)
   { name: "Steam", color: [207, 216, 232], cat: "gas", density: 0.015,
@@ -66,18 +67,19 @@ const MATERIALS = [
   { name: "Fuel", color: [216, 160, 32], cat: "liquid", density: 0.75,
     conductivity: 0.08, igniteTemp: 260, burnTo: 16 },
 
-  // id 13 — Wood (flammable solid)
+  // id 13 — Wood (flammable solid; burns, does not melt)
   { name: "Wood", color: [122, 74, 33], cat: "solid", density: 0.6,
     conductivity: 0.08, igniteTemp: 300, burnTo: 16, pressureTol: 25,
-    breakTo: 14 },
+    breakTo: 14, noMelt: true },
 
-  // id 14 — Ash (powder left after wood burns)
+  // id 14 — Ash (powder left after wood burns; no molten ash in this sim)
   { name: "Ash", color: [136, 136, 136], cat: "powder", density: 0.6,
-    conductivity: 0.065, meltPoint: 1200 },
+    conductivity: 0.065, meltPoint: 1200, noMelt: true },
 
-  // id 15 — Ice (melts at 0)
+  // id 15 — Ice (melts at 0°C into water). Spawned below freezing so
+  // ambient heat, not the paint brush, is what melts it.
   { name: "Ice", color: [168, 216, 240], cat: "solid", density: 0.9,
-    conductivity: 0.2, meltPoint: 0, meltTo: 10 },
+    conductivity: 0.2, meltPoint: 0, meltTo: 10, spawnTemp: -8 },
 
   // id 16 — Fire (hot gas, short-lived, heats everything around it)
   { name: "Fire", color: [255, 106, 0], cat: "gas", density: 0.05,
@@ -138,16 +140,16 @@ const MATERIALS = [
     breakTo: 7 },
   // id 33 — Insulation (barely conducts heat, crumbles under pressure) // melt 9999 is deliberate: real PU foam decomposes ~200–300 °C, glass wool melts ~1300–1450 °C; kept indestructible for gameplay.
   { name: "Insulation", color: [240, 200, 140], cat: "solid", density: 0.05,
-    conductivity: 0.045, meltPoint: 9999, pressureTol: 10, breakTo: 7 },
+    conductivity: 0.045, meltPoint: 9999, pressureTol: 10, breakTo: 7, noMelt: true },
   // id 34 — Graphite (sublimes ~3642 °C at 1 atm, no liquid phase; 3650 is a gameplay stand-in, no meltTo by design)
   { name: "Graphite", color: [70, 70, 75], cat: "solid", density: 2.2,
-    conductivity: 0.69, meltPoint: 3650, pressureTol: 20, breakTo: 7 },
-  // id 35 — Titanium Carbide (ultra-hard ceramic)
+    conductivity: 0.69, meltPoint: 3650, pressureTol: 20, breakTo: 7, noMelt: true },
+  // id 35 — Titanium Carbide (ultra-hard ceramic; no molten form in this sim)
   { name: "Titanium Carbide", color: [120, 120, 130], cat: "solid", density: 4.9,
-    conductivity: 0.38, meltPoint: 3160, pressureTol: 150 },
-  // id 36 — Tungsten Carbide (ultra-hard, ultra-dense)
+    conductivity: 0.38, meltPoint: 3160, pressureTol: 150, noMelt: true },
+  // id 36 — Tungsten Carbide (ultra-hard, ultra-dense; no molten form in this sim)
   { name: "Tungsten Carbide", color: [100, 100, 110], cat: "solid", density: 15.6,
-    conductivity: 0.58, meltPoint: 2870, pressureTol: 180 },
+    conductivity: 0.58, meltPoint: 2870, pressureTol: 180, noMelt: true },
 
   // --- Radioactive powders: they heat themselves (selfHeat °C per tick) ---
   // Real half-lives are far too long to watch (U-238: 4.5 billion years),
@@ -216,11 +218,11 @@ const MATERIALS = [
     conductivity: 0.05, life: 200 },
   // id 53 — Nozzle (heat-proof engine block for chambers and nozzles)
   { name: "Nozzle", color: [200, 160, 90], cat: "solid", density: 8,
-    conductivity: 0.5, meltPoint: 3000, pressureTol: 300 },
+    conductivity: 0.5, meltPoint: 3000, pressureTol: 300, noMelt: true },
   // id 54 — Vac (vacuum block: eats adjacent gas, pulls pressure down —
   // a vacuum sucks loose material toward it)
   { name: "Vac", color: [50, 60, 90], cat: "solid", density: 8,
-    conductivity: 0.5, meltPoint: 3000, pressureTol: 300 },
+    conductivity: 0.5, meltPoint: 3000, pressureTol: 300, noMelt: true },
 
   // --- Overnight: radiation particles + shielding ---
   // id 55 — Neutron (from radioactive decay; fast, heats what it passes,
@@ -255,10 +257,11 @@ const MATERIALS = [
     igniteTemp: 500, burnTo: 16 },
 
   // --- Stage C — moving parts ---
-  // id 63 — Bearing (pivot for rotors: solids touching it bind into a
-  // wheel that spins on pressure / liquid weight; Sam's BRNG)
+  // id 63 — Bearing (pivot for preset rotors). Kept as a material so
+  // engine presets still bind wheels; the paint palette no longer
+  // offers it — Unlock is the player-facing tool for freeing solids.
   { name: "Bearing", color: [120, 120, 140], cat: "solid", density: 4,
-    conductivity: 0.5, meltPoint: 3000, pressureTol: 300 },
+    conductivity: 0.5, meltPoint: 3000, pressureTol: 300, noMelt: true },
   // --- Stage E — molten radioactives (real-world tolerances) ---
   // id 64 — Molten Polonium (melts at 254°C — it stays hot: selfHeat 3.0)
   { name: "Molten Polonium", color: [255, 120, 200], cat: "liquid", density: 8.3,
@@ -276,6 +279,10 @@ const MATERIALS = [
 const MAT_DENSITY = new Float32Array(MATERIALS.map((m) => m.density));
 const MAT_COND = new Float32Array(MATERIALS.map((m) => m.conductivity));
 const MAT_IS_GAS = new Uint8Array(MATERIALS.map((m) => (m.cat === "gas" ? 1 : 0)));
+const MAT_IS_SOLID = new Uint8Array(MATERIALS.map((m) => (m.cat === "solid" || m.cat === "static" ? 1 : 0)));
+const MAT_MELT_TO = new Int16Array(MATERIALS.map((m) => (m.meltTo !== undefined && !m.noMelt ? m.meltTo : -1)));
+const MAT_MELT_PT = new Float32Array(MATERIALS.map((m) => (m.meltPoint !== undefined ? m.meltPoint : 1e9)));
+const MAT_SPAWN = new Float32Array(MATERIALS.map((m) => (m.spawnTemp !== undefined ? m.spawnTemp : NaN)));
 
 // Lookup helpers.
 const MAT = {};
@@ -289,6 +296,6 @@ const CATEGORIES = [
   { name: "Powders", items: ["Sand", "Debris", "Ash", "Gunpowder", "Plutonium", "Uranium", "Polonium"] },
   { name: "Liquids", items: ["Water", "Fuel", "Diesel", "RP-1", "Molten Steel", "Molten Copper", "Molten Glass", "Molten Iron", "Molten Tungsten", "Molten Gold", "Molten Titanium", "Molten Bronze", "Molten Cobalt", "Molten Lead", "Molten Polonium", "Molten Plutonium", "Molten Uranium", "Liquid Nitrogen", "Liquid Oxygen", "Liquid Helium", "Liquid Hydrogen"] },
   { name: "Gases", items: ["Fire", "Smoke", "Steam", "Exhaust", "Wind", "Methane", "Gas", "Deuterium", "Nitrogen", "Oxygen", "Helium", "Hydrogen", "Toxic Gas"] },
-  { name: "Devices", items: ["Nozzle", "Vac", "Bearing"] },
+  { name: "Devices", items: ["Nozzle", "Vac"] },
 ];
 const PAINTABLE = CATEGORIES.flatMap((c) => c.items);

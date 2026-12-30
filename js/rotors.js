@@ -78,6 +78,7 @@ function sIsRotatable(j, BID) {
   const t = sim.mat[j];
   if (!t || sRot[j]) return false;
   if (t === 1 || t === BID) return false;
+  if (sim.free && sim.free[j]) return false; // unlocked solids stay free
   const m = MATERIALS[t];
   return !!m && m.cat === "solid";
 }

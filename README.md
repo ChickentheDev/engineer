@@ -10,6 +10,21 @@ when you push them past their tolerances.
 Play it in the browser: open `Index.html` (or GitHub Pages once enabled).
 No build step, no dependencies — plain canvas + JavaScript.
 
+## Physics, heat, unlock (current)
+
+- Desktop grid long side is 1200 cells (phones stay at 800). Idle 16×16
+  chunks skip heat and pressure work so the larger grid stays usable.
+- Ambient heat (toggle, default on, key U): cells exchange with a 20°C
+  bath. Ice spawns at −8°C and melts to water only after it warms past 0°C.
+- Melt is per material: metals, ice, sand, quartz, glass, and radioactive
+  powders melt into their molten forms. Wall, wood, ceramic, graphite,
+  carbides, ash, debris, insulation, nozzle, vac, and bearing stay solid.
+- **Unlock** (bottom bar, or Tools → Unlock) frees a connected solid from
+  the grid so the piece falls and slides. Bearing is no longer paintable;
+  presets still use it as a rotor pivot.
+- Heat view maps temperature regions (cryo → white hot) with a legend.
+- Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
+
 ## v0.1 (Stage 1)
 
 - Grid sim: 800×450 landscape / 450×800 portrait (canvas backing
@@ -104,17 +119,29 @@ No build step, no dependencies — plain canvas + JavaScript.
   visibly accelerates. Thrust readout in the FPS line (kN) while an
   engine fires. Player-built nozzles still flow gas through pressure,
   but only registered nozzles (presets) get a thrust meter.
-- **Rotors:** paint a **Bearing** (Devices) and put solids against it
-  — they bind into a wheel that spins on pressure and liquid weight
-  (a paddle wheel / turbine / fan). Torque comes from pressure and
-  hydrostatic push on the exposed blade faces; moving blades push air
-  ahead of them and suck it in behind, so a spinning fan actually
-  moves air. The demo turbine (`sDemoTurbine`, Library → Turbine Demo)
-  is a steel paddle wheel in a duct with a steady wind feed on its
-  upper half — a symmetric feed gives zero net torque, so only the
-  top half is driven. Erasing a bearing or a blade kills that rotor
-  (the next bind pass rebinds whatever is left). A blade that melts or
-  burns breaks its rotor the same way.
+- **Rotors:** Bearing is no longer paintable from Devices. Load a
+  rotor from the Library, such as **Turbine Demo**, which places a
+  Bearing hub with steel blades. That preset wheel is already bound,
+  so a solid painted against its Bearing does not join until a blade
+  is erased and the next bind pass runs. The default brush (diameter
+  25) reaches the Bearing hub from a demo blade tip and also erases
+  a solid painted against the hub, so the wheel cannot rebind.
+  Select a smaller brush before painting the new solid. The default
+  brush fills the gaps around every blade, and even the smallest
+  brush erases part of that fill when it reaches a blade. Then erase
+  an outer blade without touching the hub or the new solid.
+  Rebinding also drops the demo wind feed.
+  Solids against an unbound Bearing bind into a
+  wheel that spins on pressure and liquid weight (a paddle wheel /
+  turbine / fan). Torque comes from pressure and hydrostatic push on
+  the exposed blade faces; moving blades push air ahead of them and
+  suck it in behind, so a spinning fan actually moves air. The demo
+  turbine (`sDemoTurbine`, Library → Turbine Demo) is a steel paddle
+  wheel in a duct with a steady wind feed on its upper half — a
+  symmetric feed gives zero net torque, so only the top half is
+  driven. Erasing a bearing or a blade kills that rotor (the next
+  bind pass rebinds whatever is left). A blade that melts or burns
+  breaks its rotor the same way.
 - **Presets library (top-bar Library button):** five ready-made sims
   that actually run — **Furnace Test** (sealed chamber, light it and
   watch pressure climb), **I4 Engine + Turbo** (four 40×44 chambers

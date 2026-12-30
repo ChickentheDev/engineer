@@ -1,13 +1,9 @@
-// Engineer — Stage 1 UI + Stage 2 (engines: wind, devices), powder-ui
-// transplant (Sam's redesign).
-// Right icon sidebar, bottom material strip with left/right select,
-// bottom icon bar (clear, furnace, brush, wind direction, rect, line,
-// pause), top bar (view, ambient heat, grid), FPS + cursor readout.
-// The sim itself is untouched (js/sim.js, js/materials.js) —
-// same 800x450 grid, same phase changes, now 55 materials.
+// Engineer — Powder Toy-style UI: right category menu, element strip
+// with left/right select, heat / cool / ignite / erase / unlock tools,
+// ambient-heat toggle, heat-map view, FPS + cursor readout.
 // Bare globals, classic script.
 
-const CELL = 2; // px per cell in the backing store (800x450 -> 1600x900)
+const CELL = SIM_W >= 1000 ? 1 : 2; // 1 px/cell on the large desktop grid
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 canvas.width = SIM_W * CELL;
@@ -20,6 +16,7 @@ const box = document.getElementById("canvasBox");
 const gridEl = document.getElementById("grid");
 const fpsEl = document.getElementById("fps");
 const infoEl = document.getElementById("info");
+const heatLegend = document.getElementById("heatLegend");
 
 const img = ctx.createImageData(SIM_W, SIM_H);
 const viewCanvas = document.createElement("canvas");
@@ -30,12 +27,12 @@ const viewCtx = viewCanvas.getContext("2d");
 const S = (p) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 
 let leftMat = 2, rightMat = 10;   // Steel, Water
-let tool = "paint";               // paint | heat | cool | ignite | erase
+let tool = "paint";               // paint | heat | cool | ignite | erase | unlock
 let shape = "brush";              // brush | rect | line
 const BR = [1, 2, 3, 5, 8, 12, 16, 24]; // brush radii; button shows diameter
 let bi = 5;                       // radius 12 (diameter 25, the old default)
-let viewMode = "normal";          // normal | heat | pressure
-let ambient = true;               // heat drifts back to ambient
+let viewMode = "normal";          // normal | heat | pressure | radiation
+let ambient = true;               // ambient heat bath on by default
 let gridOn = false;
 let down = false, btn = 0, mx = -1, my = -1, ax = 0, ay = 0, lx = 0, ly = 0;
 let parts = 0;
@@ -65,14 +62,22 @@ window.addEventListener("resize", fitCanvas);
 
 // --- Rendering -------------------------------------------------------------
 function tempColor(t) {
-  // Blue (cold) -> black -> red -> orange -> white (hot).
+  // Heat-map regions: cryo blue -> ambient dark -> red -> orange -> white.
+  if (t < -40) {
+    const f = Math.max(0, Math.min(1, (-40 - t) / 230));
+    return [Math.round(20 + 40 * f), Math.round(80 + 80 * f), 255];
+  }
   if (t < 20) {
-    const f = Math.max(0, Math.min(1, (20 - t) / 200));
-    return [Math.round(20 + 60 * f), Math.round(40 + 80 * f), 200];
+    const f = Math.max(0, Math.min(1, (20 - t) / 60));
+    return [Math.round(16 + 30 * f), Math.round(24 + 50 * f), Math.round(40 + 180 * f)];
+  }
+  if (t < 80) {
+    const f = (t - 20) / 60;
+    return [Math.round(24 + 80 * f), Math.round(18 + 10 * f), Math.round(28 - 8 * f)];
   }
   if (t < 300) {
-    const f = (t - 20) / 280;
-    return [Math.round(30 + 120 * f), 20, Math.round(40 - 20 * f)];
+    const f = (t - 80) / 220;
+    return [Math.round(104 + 96 * f), 20, 20];
   }
   if (t < 900) {
     const f = (t - 300) / 600;
@@ -80,6 +85,22 @@ function tempColor(t) {
   }
   const f = Math.min(1, (t - 900) / 800);
   return [255, Math.round(140 + 115 * f), Math.round(40 + 215 * f)];
+}
+
+// Heat view paints every cell. A 1°C lookup keeps the large grid
+// responsive instead of recomputing the gradient per pixel.
+// tempColor reaches white at 1700°C; colder than -270°C is already full cryo.
+const HEAT_LO = -500, HEAT_HI = 1700;
+const heatLut = new Uint32Array(HEAT_HI - HEAT_LO + 1);
+
+function heatRegion(t) {
+  if (t < -40) return "Cryo";
+  if (t < 0) return "Freezing";
+  if (t < 40) return "Ambient";
+  if (t < 200) return "Warm";
+  if (t < 600) return "Hot";
+  if (t < 1200) return "Very hot";
+  return "White hot";
 }
 
 function pressureColor(p) {
@@ -94,22 +115,41 @@ function radColor(r) {
   return [Math.round(20 + 40 * f), Math.round(24 + 220 * f), Math.round(32 + 60 * f)];
 }
 
+const pix = new Uint32Array(img.data.buffer);
+function packRGB(r, g, b) { return (255 << 24) | (b << 16) | (g << 8) | r; }
+for (let t = HEAT_LO; t <= HEAT_HI; t++) {
+  const c = tempColor(t);
+  heatLut[t - HEAT_LO] = packRGB(c[0], c[1], c[2]);
+}
+function heatPacked(t) {
+  let k = Math.round(t) - HEAT_LO;
+  if (k < 0) k = 0;
+  else if (k >= heatLut.length) k = heatLut.length - 1;
+  return heatLut[k];
+}
+
 function render() {
-  const d = img.data;
   parts = 0;
-  for (let i = 0; i < SIM_W * SIM_H; i++) {
+  const n = SIM_W * SIM_H;
+  for (let i = 0; i < n; i++) {
     const mid = sim.mat[i];
     if (mid !== 0) parts++;
     const m = MATERIALS[mid];
     let r, g, b;
     if (viewMode === "heat") {
-      [r, g, b] = tempColor(sim.temp[i]);
+      pix[i] = heatPacked(sim.temp[i]);
+      continue;
     } else if (viewMode === "pressure") {
       [r, g, b] = pressureColor(sim.press[i]);
     } else if (viewMode === "radiation") {
       [r, g, b] = radColor(sim.rad[i]);
     } else {
       [r, g, b] = m.color;
+      // Unlocked solids get a faint cyan edge so free items read clearly.
+      if (sim.free[i]) {
+        r = Math.min(255, r + 20);
+        b = Math.min(255, b + 50);
+      }
       // Hot solids glow.
       if (sim.temp[i] > 400 && m.cat !== "gas") {
         const glow = Math.min(1, (sim.temp[i] - 400) / 800);
@@ -123,8 +163,7 @@ function render() {
         g = Math.min(255, Math.round(g * f));
       }
     }
-    const o = i * 4;
-    d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
+    pix[i] = packRGB(r, g, b);
   }
   viewCtx.putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = false;
@@ -154,6 +193,8 @@ function applyCell(x, y, matId) {
     sim.temp[i] = Math.max(-50, sim.temp[i] - 60);
   } else if (tool === "ignite") {
     sIgnite(x, y);
+  } else if (tool === "unlock") {
+    sUnlockAt(x, y);
   }
 }
 
@@ -207,7 +248,8 @@ function updateInfo() {
   if (!sIn(mx, my)) { infoEl.innerHTML = "&nbsp;"; return; }
   const i = sIdx(mx, my);
   const m = MATERIALS[sim.mat[i]];
-  infoEl.innerHTML = `${m.name}, Temp: ${sim.temp[i].toFixed(0)}°C, Pressure: ${sim.press[i].toFixed(1)}, Rad: ${sim.rad[i].toFixed(1)}<br>#${i}, X:${mx} Y:${my}`;
+  const lock = sim.free[i] ? "Unlocked" : (m.cat === "solid" ? "Locked" : "");
+  infoEl.innerHTML = `${m.name}${lock ? " · " + lock : ""}, Temp: ${sim.temp[i].toFixed(0)}°C (${heatRegion(sim.temp[i])}), Pressure: ${sim.press[i].toFixed(1)}, Rad: ${sim.rad[i].toFixed(1)}<br>#${i}, X:${mx} Y:${my}`;
 }
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -244,7 +286,7 @@ const ICONS = {
   Tools: '<path d="M14 4a4 4 0 0 0-4 5L4 15v4h4l6-6a4 4 0 0 0 5-4l-3 2-2-2z"/>',
   Devices: '<path d="M4 4h16l-6 7v6l-4 2v-8z"/>',
 };
-const TOOLS = ["Heat", "Cool", "Ignite", "Erase"];
+const TOOLS = ["Heat", "Cool", "Ignite", "Erase", "Unlock"];
 const SIDEBAR_CATS = [...CATEGORIES.map((c) => c.name), "Tools"];
 const stripEl = document.getElementById("strip");
 const g2el = document.getElementById("g2");
@@ -269,10 +311,10 @@ function strip() {
   if (name === "Tools") {
     TOOLS.forEach((t) => {
       const d = document.createElement("div");
-      d.className = "el tool";
+      d.className = "el tool" + (t === "Unlock" ? " unlock" : "");
       d.textContent = t;
       d.dataset.tool = t.toLowerCase();
-      d.onclick = () => { tool = t.toLowerCase(); mark(); };
+      d.onclick = () => { tool = t.toLowerCase(); mark(); syncUnlock(); };
       stripEl.appendChild(d);
     });
   } else {
@@ -286,17 +328,20 @@ function strip() {
       d.style.background = `rgb(${m.color[0]},${m.color[1]},${m.color[2]})`;
       const lum = 0.299 * m.color[0] + 0.587 * m.color[1] + 0.114 * m.color[2];
       if (lum > 150) d.style.color = "#000";
-      d.title = `${m.name} — melt ${m.meltPoint ?? "—"}°C, pressure tol ${m.pressureTol ?? "—"}`;
+      const meltTxt = (m.noMelt || m.meltTo === undefined)
+        ? (m.igniteTemp !== undefined ? `burns ${m.igniteTemp}°C` : "does not melt")
+        : `melts ${m.meltPoint}°C`;
+      d.title = `${m.name} — ${meltTxt}, pressure tol ${m.pressureTol ?? "—"}`;
       // Click = left material (+ paint mode). Long-press (450ms) or
       // right-click = right material.
       let lp, fired = false;
       d.onpointerdown = () => {
         fired = false;
-        lp = setTimeout(() => { fired = true; rightMat = m.id; mark(); }, 450);
+        lp = setTimeout(() => { fired = true; rightMat = m.id; mark(); syncSel(); }, 450);
       };
       d.onpointerup = d.onpointerleave = d.onpointercancel = () => clearTimeout(lp);
-      d.onclick = () => { if (!fired) { leftMat = m.id; tool = "paint"; mark(); } };
-      d.oncontextmenu = (ev) => { ev.preventDefault(); rightMat = m.id; mark(); };
+      d.onclick = () => { if (!fired) { leftMat = m.id; tool = "paint"; mark(); syncUnlock(); syncSel(); } };
+      d.oncontextmenu = (ev) => { ev.preventDefault(); rightMat = m.id; mark(); syncSel(); };
       stripEl.appendChild(d);
     });
   }
@@ -319,7 +364,7 @@ catBtns[cat].classList.add("on");
 strip();
 
 // --- Top bar: view switcher, ambient heat, grid overlay --------------------
-const VN = ["Normal", "Temp", "Pressure", "Radiation"];
+const VN = ["Normal", "Heat", "Pressure", "Radiation"];
 const VM = ["normal", "heat", "pressure", "radiation"];
 let viewIdx = 0;
 const tb = document.getElementById("top");
@@ -329,8 +374,10 @@ vw.onclick = () => {
   viewIdx = (viewIdx + 1) % VN.length;
   viewMode = VM[viewIdx];
   vw.querySelector("span").textContent = VN[viewIdx];
+  heatLegend.style.display = viewMode === "heat" ? "block" : "none";
 };
 const am = document.getElementById("am");
+am.title = "Ambient heat (U)";
 am.onclick = () => { ambient = am.classList.toggle("on"); sim.ambient = ambient; };
 const gr = document.getElementById("gr");
 gr.onclick = () => {
@@ -346,6 +393,8 @@ bar.innerHTML =
   ib('<path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/>', "clear") +
   ib('<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>', "furnace") +
   '<div class="b" id="br">' + (BR[bi] * 2 + 1) + "</div>" +
+  '<div class="b" id="unlockBtn" title="Unlock a solid so it can fall freely">Unlock</div>' +
+  '<div class="b" id="sel"></div>' +
   '<div class="b" id="wind" title="Wind direction">' + WIND_ARROWS[sim.windDir] + "</div>" +
   ib('<rect x="5" y="7" width="14" height="10"/>', "tr") +
   ib('<path d="M5 19L19 5"/>', "tl") +
@@ -353,6 +402,20 @@ bar.innerHTML =
   ib('<path d="M8 5v14M16 5v14"/>', "pause");
 document.getElementById("clear").onclick = () => sClear();
 document.getElementById("furnace").onclick = () => sPresetFurnace();
+function syncUnlock() {
+  const b = document.getElementById("unlockBtn");
+  if (b) b.classList.toggle("on", tool === "unlock");
+}
+function syncSel() {
+  const el = document.getElementById("sel");
+  if (!el) return;
+  el.textContent = MATERIALS[leftMat].name + " / " + MATERIALS[rightMat].name;
+}
+document.getElementById("unlockBtn").onclick = () => {
+  tool = tool === "unlock" ? "paint" : "unlock";
+  mark(); syncUnlock();
+};
+syncSel();
 document.getElementById("br").onclick = function () {
   bi = (bi + 1) % BR.length;
   this.textContent = BR[bi] * 2 + 1;
@@ -401,11 +464,25 @@ function frame(now) {
   if (now - lastFps > 500) {
     const f = frames * 1000 / (now - lastFps);
     frames = 0; lastFps = now;
-    fpsEl.textContent = `FPS: ${Math.min(60, f).toFixed(2)} Parts: ${parts}` +
+    fpsEl.textContent = `FPS: ${Math.min(60, f).toFixed(2)} Parts: ${parts} ${SIM_W}×${SIM_H}` +
       (sim.thrust > 10 ? ` Thrust: ${(sim.thrust / 1000).toFixed(1)} kN` : "");
   }
   requestAnimationFrame(frame);
 }
+
+addEventListener("keydown", (e) => {
+  if (e.key === " " || e.code === "Space") {
+    e.preventDefault();
+    pb.onclick();
+  } else if (e.key === "u" || e.key === "U") {
+    am.onclick();
+  } else if (e.key >= "1" && e.key <= "4") {
+    viewIdx = (+e.key) - 1;
+    viewMode = VM[viewIdx];
+    vw.querySelector("span").textContent = VN[viewIdx];
+    heatLegend.style.display = viewMode === "heat" ? "block" : "none";
+  }
+});
 
 sClear();
 fitCanvas();
