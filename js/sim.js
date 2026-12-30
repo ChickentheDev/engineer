@@ -9,6 +9,7 @@
 //      + fire/oxygen combustion, wind pressure, vacuum, life expiry
 //   4. movement: pressure pushes loose material downwind, then powders
 //      fall, liquids flow, gases rise; unlocked solids fall as rigid items
+//      whose speed and downward load follow mass
 //
 // Bare globals, classic script, like Pressure Point — no modules, no build.
 
@@ -56,6 +57,7 @@ const sim = {
   moved: new Uint8Array(SIM_N),    // moved-this-tick flag
   free: new Uint8Array(SIM_N),     // 1 = unlocked solid, free to fall
   vy: new Float32Array(SIM_N),     // fall speed for powders / liquids
+  load: new Float32Array(SIM_N),   // kg resting on this cell from above
   chunkBusy: new Uint8Array(CHUNK_COLS * CHUNK_ROWS),
   tick: 0,
   running: true,
@@ -148,6 +150,7 @@ function sClear() {
   sim.life.fill(0);
   sim.free.fill(0);
   sim.vy.fill(0);
+  sim.load.fill(0);
   sim.chunkBusy.fill(0);
   sim.thrust = 0;
   sim.nozzles.length = 0;
@@ -555,8 +558,12 @@ function sStep() {
     }
   }
 
-  // 5. Unlocked solids fall as rigid connected items.
+  // 5. Unlocked solids fall as rigid connected items. Mass decides how
+  // hard a cluster presses, whether it can tip, and whether it shoves a
+  // lighter support. Locked ground still receives that load and stays put.
   if (sim.freeCount > 0) sStepUnlocked();
+  sStepWeight();
+  sCrushUnderLoad();
 }
 
 // --- Bell nozzles + thrust -------------------------------------------------
@@ -863,7 +870,7 @@ function sShiftCluster(cells, dx, dy) {
   }
 }
 
-function sStepUnlocked() {
+function sFindFreeClusters() {
   sUnlockResetSeen();
   const clusters = [];
   for (let i = 0; i < SIM_N; i++) {
@@ -892,6 +899,271 @@ function sStepUnlocked() {
     }
     clusters.push(cells);
   }
+  return clusters;
+}
+
+function sStructMass(id) {
+  if (!id || MAT_IS_GAS[id]) return 0;
+  return MAT_MASS[id];
+}
+
+// Solid under a loose cell, walking down its column. -1 = still falling
+// through air or gas, -2 = resting on the bottom of the world.
+function sLooseSupport(i) {
+  const x = i % SIM_W;
+  let y = ((i / SIM_W) | 0) + 1;
+  while (y < SIM_H) {
+    const j = y * SIM_W + x;
+    const id = sim.mat[j];
+    if (!id || MAT_IS_GAS[id]) return -1;
+    const cat = MATERIALS[id].cat;
+    if (cat === "liquid" || cat === "powder") { y++; continue; }
+    return j;
+  }
+  return -2;
+}
+
+function sLoadTransfers(above, below) {
+  const ia = sim.mat[above], ib = sim.mat[below];
+  if (!ia || MAT_IS_GAS[ia] || !ib || MAT_IS_GAS[ib]) return false;
+  const catA = MATERIALS[ia].cat, catB = MATERIALS[ib].cat;
+  if (catB === "solid" || catB === "static") return true;
+  if (catA === "liquid" || catA === "powder" || catA === "solid" || catA === "static") {
+    return MAT_DENSITY[ia] <= MAT_DENSITY[ib];
+  }
+  return false;
+}
+
+function sClusterMassCom(cells) {
+  sUnlockResetSeen();
+  for (const c of cells) sUnlockMark(c);
+  let mass = 0, mx = 0, my = 0;
+  for (const c of cells) {
+    const m = sStructMass(sim.mat[c]);
+    const x = c % SIM_W, y = (c / SIM_W) | 0;
+    mass += m; mx += m * x; my += m * y;
+  }
+  // Liquid or powder sitting in or on the cluster counts as its cargo.
+  let x0 = SIM_W, x1 = 0, y0 = SIM_H, y1 = 0;
+  for (const c of cells) {
+    const x = c % SIM_W, y = (c / SIM_W) | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  x0 = Math.max(0, x0 - 1); x1 = Math.min(SIM_W - 1, x1 + 1);
+  y0 = 0; y1 = Math.min(SIM_H - 1, y1);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = sIdx(x, y);
+      const cat = MATERIALS[sim.mat[i]] && MATERIALS[sim.mat[i]].cat;
+      if (cat !== "liquid" && cat !== "powder") continue;
+      const support = sLooseSupport(i);
+      if (support < 0 || !sUnlockMarked(support)) continue;
+      const m = sStructMass(sim.mat[i]);
+      mass += m; mx += m * x; my += m * y;
+    }
+  }
+  if (mass <= 0) mass = 0.001;
+  return { mass, comX: mx / mass, comY: my / mass };
+}
+
+function sClusterContacts(cells) {
+  let minX = SIM_W, maxX = -1, n = 0, supportMass = 0, unlockedSupport = false;
+  const belowClusters = [];
+  for (const c of cells) {
+    const x = c % SIM_W, y = (c / SIM_W) | 0;
+    if (y + 1 >= SIM_H) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); n++;
+      continue;
+    }
+    const j = c + SIM_W;
+    if (sUnlockMarked(j)) continue;
+    if (sClusterDestOpen(c, j)) continue;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x); n++;
+    supportMass += sStructMass(sim.mat[j]) || MAT_MASS[sim.mat[j]] || 0;
+    if (sim.free[j] && sCanUnlock(sim.mat[j])) {
+      unlockedSupport = true;
+      belowClusters.push(j);
+    }
+  }
+  return { minX, maxX, n, supportMass, unlockedSupport, belowClusters, supported: n > 0 };
+}
+
+function sShiftClusterCells(cells, dx, dy) {
+  sShiftCluster(cells, dx, dy);
+  const step = dy * SIM_W + dx;
+  for (let k = 0; k < cells.length; k++) cells[k] += step;
+}
+
+function sRelocateCluster(cells, dests) {
+  const n = cells.length;
+  const mats = new Uint8Array(n), lives = new Uint8Array(n);
+  const temps = new Float32Array(n), press = new Float32Array(n), pprev = new Float32Array(n);
+  const vys = new Float32Array(n);
+  const destSet = new Set(dests);
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    mats[k] = sim.mat[c]; temps[k] = sim.temp[c]; press[k] = sim.press[c];
+    pprev[k] = sim.pressPrev[c]; lives[k] = sim.life[c]; vys[k] = sim.vy[c];
+  }
+  const displaced = [];
+  for (let k = 0; k < n; k++) {
+    const j = dests[k];
+    if (sUnlockMarked(j) || sim.mat[j] === 0) continue;
+    displaced.push([j, sim.mat[j], sim.temp[j], sim.press[j], sim.pressPrev[j], sim.life[j], sim.vy[j]]);
+    sim.mat[j] = 0;
+  }
+  for (let k = 0; k < n; k++) {
+    const c = cells[k];
+    if (destSet.has(c)) continue;
+    sim.free[c] = 0;
+    sim.mat[c] = 0; sim.temp[c] = AMBIENT_TEMP; sim.press[c] = 0;
+    sim.pressPrev[c] = 0; sim.life[c] = 0; sim.vy[c] = 0;
+  }
+  for (let k = 0; k < n; k++) {
+    const j = dests[k];
+    sim.mat[j] = mats[k]; sim.temp[j] = temps[k]; sim.press[j] = press[k];
+    sim.pressPrev[j] = pprev[k]; sim.life[j] = lives[k]; sim.vy[j] = vys[k];
+    sim.free[j] = 1; sim.moved[j] = 1;
+  }
+  const vacated = [];
+  for (const c of cells) if (!destSet.has(c) && sim.mat[c] === 0) vacated.push(c);
+  let vacant = 0;
+  for (const [j, m, tt, pp, ppr, ll, vv] of displaced) {
+    let dest = -1;
+    if (sim.mat[j] === 0) dest = j;
+    else if (vacant < vacated.length) dest = vacated[vacant++];
+    if (dest < 0) continue;
+    sim.mat[dest] = m; sim.temp[dest] = tt; sim.press[dest] = pp;
+    sim.pressPrev[dest] = ppr; sim.life[dest] = ll; sim.vy[dest] = vv;
+    sim.moved[dest] = 1;
+  }
+  for (let k = 0; k < n; k++) cells[k] = dests[k];
+}
+
+// dir -1 tips left (left side drops), +1 tips right. Pivot is the
+// support-edge cell on that side.
+function sClusterTipDests(cells, dir, pivotX, pivotY) {
+  const dests = [];
+  for (const c of cells) {
+    const x = c % SIM_W, y = (c / SIM_W) | 0;
+    const dx = x - pivotX, dy = y - pivotY;
+    let nx, ny;
+    if (dir < 0) { nx = pivotX + dy; ny = pivotY - dx; }
+    else { nx = pivotX - dy; ny = pivotY + dx; }
+    if (!sIn(nx, ny)) return null;
+    dests.push(ny * SIM_W + nx);
+  }
+  return dests;
+}
+
+function sClusterCanOccupy(cells, dests) {
+  const seen = new Set();
+  for (let k = 0; k < dests.length; k++) {
+    const j = dests[k];
+    if (seen.has(j)) return false;
+    seen.add(j);
+    if (sUnlockMarked(j)) continue;
+    const t = sim.mat[j];
+    if (t === 0 || MAT_IS_GAS[t]) continue;
+    const cat = MATERIALS[t].cat;
+    if ((cat === "liquid" || cat === "powder") && MAT_DENSITY[sim.mat[cells[k]]] > MAT_DENSITY[t]) continue;
+    return false;
+  }
+  return true;
+}
+
+function sTryTipCluster(cells, body, contacts) {
+  if (!contacts.supported) return false;
+  const margin = 0.55 / (1 + body.mass * 0.01);
+  let dir = 0;
+  if (body.comX < contacts.minX - margin) dir = -1;
+  else if (body.comX > contacts.maxX + margin) dir = 1;
+  else {
+    let solid = 0, minCX = SIM_W, maxCX = 0;
+    for (const c of cells) {
+      solid += sStructMass(sim.mat[c]);
+      const x = c % SIM_W;
+      if (x < minCX) minCX = x;
+      if (x > maxCX) maxCX = x;
+    }
+    const cargo = body.mass - solid;
+    const span = contacts.maxX - contacts.minX;
+    const width = maxCX - minCX;
+    // A wide floor keeps a filled bowl upright. A narrow support that
+    // held the empty piece tips once cargo adds enough extra weight.
+    if (cargo > 4 && span <= 2 && width >= span + 3) {
+      const mid = (contacts.minX + contacts.maxX) * 0.5;
+      dir = body.comX < mid ? -1 : 1;
+    }
+  }
+  if (!dir) return false;
+  const pivotX = dir < 0 ? contacts.minX : contacts.maxX;
+  let pivotY = -1;
+  for (const c of cells) {
+    if ((c % SIM_W) === pivotX) pivotY = Math.max(pivotY, (c / SIM_W) | 0);
+  }
+  if (pivotY < 0) return false;
+  const dests = sClusterTipDests(cells, dir, pivotX, pivotY);
+  if (!dests || !sClusterCanOccupy(cells, dests)) {
+    // A blocked full tip can still slide off toward the heavy side.
+    if (sClusterCanShift(cells, dir, 1)) { sShiftClusterCells(cells, dir, 1); return true; }
+    if (sClusterCanShift(cells, dir, 0)) { sShiftClusterCells(cells, dir, 0); return true; }
+    return false;
+  }
+  sRelocateCluster(cells, dests);
+  return true;
+}
+
+function sPushLighterSupport(cells, body, contacts) {
+  if (!contacts.unlockedSupport || !contacts.belowClusters.length) return false;
+  // Gather the unlocked support piece under this cluster.
+  const seed = contacts.belowClusters[0];
+  if (!sim.free[seed] || !sCanUnlock(sim.mat[seed])) return false;
+  const support = [];
+  sUnlockResetSeen();
+  sUnlockQueue.length = 0;
+  sUnlockQueue.push(seed);
+  sUnlockMark(seed);
+  while (sUnlockQueue.length) {
+    const c = sUnlockQueue.pop();
+    support.push(c);
+    const cx = c % SIM_W, cy = (c / SIM_W) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      if (!sIn(nx, ny)) continue;
+      const j = sIdx(nx, ny);
+      if (sUnlockMarked(j) || !sim.free[j] || !sCanUnlock(sim.mat[j])) continue;
+      // Do not absorb the pressing cluster itself.
+      let own = false;
+      for (const a of cells) if (a === j) { own = true; break; }
+      if (own) continue;
+      sUnlockMark(j);
+      sUnlockQueue.push(j);
+    }
+  }
+  const supportBody = sClusterMassCom(support);
+  if (body.mass <= supportBody.mass) return false;
+  sUnlockResetSeen();
+  for (const c of support) sUnlockMark(c);
+  if (sClusterCanShift(support, 0, 1)) {
+    sShiftClusterCells(support, 0, 1);
+    return true;
+  }
+  const dir = body.comX < supportBody.comX ? -1 : 1;
+  if (sClusterCanShift(support, dir, 0)) {
+    sShiftClusterCells(support, dir, 0);
+    return true;
+  }
+  if (sClusterCanShift(support, -dir, 0)) {
+    sShiftClusterCells(support, -dir, 0);
+    return true;
+  }
+  return false;
+}
+
+function sStepUnlocked() {
+  const clusters = sFindFreeClusters();
   // Fall lowest clusters first so a stack of unlocked pieces can settle.
   clusters.sort((a, b) => {
     let ay = 0, by = 0;
@@ -902,14 +1174,97 @@ function sStepUnlocked() {
   for (const cells of clusters) {
     sUnlockResetSeen();
     for (const c of cells) sUnlockMark(c);
-    let dy = 1, dx = 0;
-    if (!sClusterCanShift(cells, 0, 1)) {
-      const dir = (sim.tick & 1) ? 1 : -1;
-      if (sClusterCanShift(cells, dir, 1)) { dx = dir; dy = 1; }
-      else if (sClusterCanShift(cells, -dir, 1)) { dx = -dir; dy = 1; }
-      else continue;
+    const body = sClusterMassCom(cells);
+    const avgD = body.mass / Math.max(1, cells.length);
+    let vy = 0;
+    for (const c of cells) vy = Math.max(vy, sim.vy[c]);
+    const vmax = Math.min(4, Math.max(1, 0.85 + avgD * 0.16));
+    vy = Math.min(vmax, vy + 0.42);
+    const steps = Math.max(1, vy | 0);
+    let fell = false;
+    for (let s = 0; s < steps; s++) {
+      sUnlockResetSeen();
+      for (const c of cells) sUnlockMark(c);
+      let dy = 1, dx = 0;
+      if (!sClusterCanShift(cells, 0, 1)) {
+        const dir = (sim.tick & 1) ? 1 : -1;
+        if (sClusterCanShift(cells, dir, 1)) { dx = dir; dy = 1; }
+        else if (sClusterCanShift(cells, -dir, 1)) { dx = -dir; dy = 1; }
+        else break;
+      }
+      sShiftClusterCells(cells, dx, dy);
+      fell = true;
     }
-    sShiftCluster(cells, dx, dy);
+    for (const c of cells) sim.vy[c] = fell ? vy : 0;
+    if (fell) continue;
+    sUnlockResetSeen();
+    for (const c of cells) sUnlockMark(c);
+    const settled = sClusterMassCom(cells);
+    const contacts = sClusterContacts(cells);
+    if (sTryTipCluster(cells, settled, contacts)) continue;
+    sUnlockResetSeen();
+    for (const c of cells) sUnlockMark(c);
+    sPushLighterSupport(cells, settled, contacts);
+  }
+}
+
+// Downward load in kilograms. Each resting solid, liquid, or powder
+// passes its mass, plus whatever rests on it, to the cell below.
+function sStepWeight() {
+  const load = sim.load;
+  const acc = sAccM;
+  const mat = sim.mat;
+  load.fill(0);
+  acc.fill(0);
+  let x0 = SIM_W, x1 = -1, y0 = SIM_H, y1 = -1;
+  for (let i = 0; i < SIM_N; i++) {
+    const id = mat[i];
+    if (!id || MAT_IS_GAS[id]) continue;
+    const x = i % SIM_W, y = (i / SIM_W) | 0;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return;
+  y1 = Math.min(SIM_H - 1, y1 + 1);
+  // Top to bottom so a cell already knows the mass resting on it
+  // before that mass is passed to the cell below.
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * SIM_W + x;
+      const id = mat[i];
+      const above = i - SIM_W;
+      const aboveAcc = y > 0 ? acc[above] : 0;
+      if (!id && aboveAcc === 0) continue;
+      const own = id && !MAT_IS_GAS[id] ? MAT_MASS[id] : 0;
+      let m = own;
+      if (aboveAcc > 0 && sLoadTransfers(above, i)) m += aboveAcc;
+      acc[i] = m;
+      load[i] = m - own;
+    }
+  }
+}
+
+const sAccM = new Float32Array(SIM_N);
+const LOAD_TO_PRESS = 1.6;
+
+// Brittle solids break when the weight on them, mapped into the same
+// pressure units as blasts, exceeds their tolerance. Locked cells can
+// shatter; they still do not fall as a free cluster.
+function sCrushUnderLoad() {
+  for (let i = 0; i < SIM_N; i++) {
+    const id = sim.mat[i];
+    if (!id || sim.load[i] <= 0) continue;
+    const m = MATERIALS[id];
+    if (m.pressureTol === undefined || m.breakTo === undefined) continue;
+    const crush = sim.press[i] + sim.load[i] * LOAD_TO_PRESS;
+    if (crush > m.pressureTol) {
+      const x = i % SIM_W, y = (i / SIM_W) | 0;
+      const t = sim.temp[i];
+      sSet(x, y, m.breakTo);
+      sim.temp[i] = t;
+    }
   }
 }
 
