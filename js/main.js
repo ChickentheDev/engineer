@@ -29,6 +29,7 @@ const S = (p) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 let leftMat = 2, rightMat = 10;   // Steel, Water
 let tool = "paint";               // paint | heat | cool | ignite | erase | unlock
 let shape = "brush";              // brush | rect | line
+const SHAPES = ["brush", "rect", "line"];
 const BR = [1, 2, 3, 5, 8, 12, 16, 24]; // brush radii; button shows diameter
 let bi = 5;                       // radius 12 (diameter 25, the old default)
 let viewMode = "normal";          // normal | heat | pressure | radiation
@@ -228,6 +229,59 @@ function preview() {
   octx.stroke();
 }
 
+// Hover outline so brush size is visible before a stroke. Rect / line
+// keep their drag preview; the circle still shows the stroke width.
+function drawCursor() {
+  if (down && shape !== "brush") return;
+  octx.clearRect(0, 0, SIM_W, SIM_H);
+  if (!sIn(mx, my)) return;
+  octx.strokeStyle = "#fff";
+  octx.lineWidth = 1;
+  octx.beginPath();
+  octx.arc(mx + 0.5, my + 0.5, BR[bi] + 0.5, 0, Math.PI * 2);
+  octx.stroke();
+}
+
+function syncBrush() {
+  const el = document.getElementById("br");
+  if (el) el.textContent = BR[bi] * 2 + 1;
+}
+
+function nudgeBrush(dir) {
+  bi = Math.max(0, Math.min(BR.length - 1, bi + dir));
+  syncBrush();
+  drawCursor();
+}
+
+function cycleShape() {
+  const i = SHAPES.indexOf(shape);
+  shape = SHAPES[(i + 1) % SHAPES.length];
+  if (typeof syncShape === "function") syncShape();
+  drawCursor();
+}
+
+function pickMaterial() {
+  if (!sIn(mx, my)) return;
+  const id = sim.mat[sIdx(mx, my)];
+  const m = MATERIALS[id];
+  // Palette-only: Air, Bearing, and decay particles stay unpaintable.
+  if (!m || !PAINTABLE.includes(m.name)) return;
+  leftMat = id;
+  tool = "paint";
+  const name = MATERIALS[id].name;
+  for (let n = 0; n < CATEGORIES.length; n++) {
+    if (CATEGORIES[n].items.includes(name) && cat !== n) {
+      cat = n;
+      catBtns.forEach((x, k) => x.classList.toggle("on", k === n));
+      strip();
+      break;
+    }
+  }
+  mark();
+  syncUnlock();
+  syncSel();
+}
+
 function commitShape(matId) {
   if (shape === "line") { strokeBrush(ax, ay, mx, my, matId); return; }
   const x0 = Math.max(0, Math.min(ax, mx)), x1 = Math.min(SIM_W - 1, Math.max(ax, mx));
@@ -253,7 +307,106 @@ function updateInfo() {
 }
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("auxclick", (e) => e.preventDefault());
+canvas.addEventListener("mousedown", (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+// Wheel notches vary by browser (often about 120 px or 3 lines, and a
+// few px on some macOS mice). A notched wheel reports a wheelDelta tick
+// near 120 and moves one size step. Continuous pixel deltas accumulate,
+// including when a trackpad gesture pauses. One leftover small pixel
+// event still counts as a notch after the stream ends.
+let wheelAcc = 0, wheelSign = 0, wheelBurst = 0, wheelStepped = false, wheelTimer = 0;
+const WHEEL_NOTCH_PX = 40;
+const WHEEL_STREAM_MS = 160;
+const WHEEL_TICK = 120;
+function wheelPixels(e) {
+  if (e.deltaMode === 1) return e.deltaY * 16;
+  if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 800);
+  return e.deltaY;
+}
+function wheelTick(e) {
+  const wd = e.wheelDeltaY;
+  if (typeof wd !== "number" || !isFinite(wd) || !wd) return false;
+  // Trackpads often report wheelDeltaY near -3 * deltaY. That can land
+  // on a 120 tick after devicePixelRatio scaling, so it is not a mouse notch.
+  if (e.deltaMode === 0 && Math.abs(wd + 3 * e.deltaY) <= 2) return false;
+  const ticks = Math.abs(wd) * (window.devicePixelRatio || 1) / WHEEL_TICK;
+  const nearest = Math.round(ticks);
+  return nearest >= 1 && Math.abs(ticks - nearest) <= 0.15;
+}
+function resetWheel() {
+  if (wheelTimer) { clearTimeout(wheelTimer); wheelTimer = 0; }
+  wheelAcc = 0;
+  wheelBurst = 0;
+  wheelStepped = false;
+}
+function flushWheel() {
+  wheelTimer = 0;
+  if (wheelBurst === 1 && !wheelStepped && wheelAcc) {
+    nudgeBrush(wheelSign < 0 ? 1 : -1);
+  }
+  wheelAcc = 0;
+  wheelBurst = 0;
+  wheelStepped = false;
+}
+function settleWheel() {
+  if (!wheelTimer) return;
+  clearTimeout(wheelTimer);
+  flushWheel();
+}
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  // Pinch-zoom and Ctrl-wheel arrive with ctrlKey. Skip the size
+  // change; keep preventDefault so this matches the previous handler.
+  if (e.ctrlKey) return;
+  const dy = wheelPixels(e);
+  if (!dy) return;
+  const sign = dy > 0 ? 1 : -1;
+  if (wheelSign && sign !== wheelSign) resetWheel();
+  wheelSign = sign;
+  const step = sign < 0 ? 1 : -1; // scroll up grows the brush
+  if (e.deltaMode !== 0 || wheelTick(e)) {
+    resetWheel();
+    nudgeBrush(step);
+    return;
+  }
+  wheelBurst++;
+  wheelAcc += dy;
+  while (Math.abs(wheelAcc) >= WHEEL_NOTCH_PX) {
+    nudgeBrush(step);
+    wheelAcc -= sign * WHEEL_NOTCH_PX;
+    wheelStepped = true;
+  }
+  if (wheelTimer) clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(flushWheel, WHEEL_STREAM_MS);
+}, { passive: false });
 canvas.addEventListener("pointerdown", (e) => {
+  // A small pixel notch waits briefly so a trackpad stream can accumulate.
+  // Apply that pending step before the stroke uses the brush size.
+  settleWheel();
+  // Mouse-only extras: right click cycles shape, middle click eyedrops.
+  // Touch / pen still paint, erase, and drag as before.
+  // macOS Chrome/Safari report Control-click as button 0 with ctrlKey.
+  // On Windows and Linux, Control-click is still a primary paint click.
+  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || "")
+    || /Mac OS X|Macintosh/.test(navigator.userAgent || "");
+  const secondary = e.button === 2 || (apple && e.button === 0 && e.ctrlKey);
+  if (e.pointerType === "mouse" && secondary) {
+    e.preventDefault();
+    [mx, my] = canvasCell(e);
+    cycleShape();
+    updateInfo();
+    return;
+  }
+  if (e.pointerType === "mouse" && e.button === 1) {
+    e.preventDefault();
+    [mx, my] = canvasCell(e);
+    pickMaterial();
+    updateInfo();
+    drawCursor();
+    return;
+  }
   down = true;
   btn = e.button === 2 ? rightMat : leftMat;
   canvas.setPointerCapture(e.pointerId);
@@ -265,8 +418,8 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   const [x, y] = canvasCell(e);
   mx = x; my = y;
-  if (!down) { updateInfo(); return; }
-  if (shape === "brush") { strokeBrush(lx, ly, x, y, btn); lx = x; ly = y; }
+  if (!down) { updateInfo(); drawCursor(); return; }
+  if (shape === "brush") { strokeBrush(lx, ly, x, y, btn); lx = x; ly = y; drawCursor(); }
   else preview();
   updateInfo();
 });
@@ -274,8 +427,11 @@ addEventListener("pointerup", () => {
   if (!down) return;
   down = false;
   if (shape !== "brush") { commitShape(btn); octx.clearRect(0, 0, SIM_W, SIM_H); }
+  drawCursor();
 });
-canvas.addEventListener("pointerleave", () => { if (!down) { mx = -1; my = -1; } });
+canvas.addEventListener("pointerleave", () => {
+  if (!down) { mx = -1; my = -1; octx.clearRect(0, 0, SIM_W, SIM_H); }
+});
 
 // --- Sidebar + material strip ----------------------------------------------
 const ICONS = {
@@ -417,8 +573,10 @@ document.getElementById("unlockBtn").onclick = () => {
 };
 syncSel();
 document.getElementById("br").onclick = function () {
+  settleWheel();
   bi = (bi + 1) % BR.length;
-  this.textContent = BR[bi] * 2 + 1;
+  syncBrush();
+  drawCursor();
 };
 document.getElementById("wind").onclick = function () {
   sim.windDir = (sim.windDir + 1) % 4;

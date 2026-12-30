@@ -24,6 +24,22 @@ No build step, no dependencies — plain canvas + JavaScript.
   presets still use it as a rotor pivot.
 - Heat view maps temperature regions (cryo → white hot) with a legend.
 - Powders and liquids pick up fall speed; liquids spread one cell at a time. Heat view uses a temperature lookup so the large grid stays responsive.
+- Mouse brush controls on the canvas: scroll the wheel to change brush
+  size (radii 1–24; the bottom-bar number is the diameter, default 25).
+  One mouse-wheel notch moves one size step, including a small notch.
+  Trackpad and other continuous pixel scrolling accumulate, including
+  across short pauses. Ctrl-wheel and pinch-zoom do not change brush size.
+  Right-click cycles brush shape: filled circle, rectangle drag, then
+  line. On macOS, Control-click is the secondary click and also cycles
+  shape. Canvas right-click does not paint. Middle-click
+  copies a palette material under the cursor (eyedropper) and does not
+  change the sim. Sampling Air, Bearing, or decay particles leaves the
+  current material unchanged. A white outline follows the cursor so
+  the current size is visible. Left-click paints the left material.
+  The material strip still sets the right material with right-click or
+  long-press, but the mouse has no canvas gesture that paints that
+  right material — select it as the left material to paint it. These
+  are mouse controls; touch painting on phones is unchanged.
 
 ## v0.1 (Stage 1)
 
@@ -39,9 +55,11 @@ No build step, no dependencies — plain canvas + JavaScript.
 - Tools: paint, heat, cool, ignite, erase; rect and line tools; brush
   size cycler; Normal / Temperature / Pressure views; ambient-heat and
   grid-overlay toggles; FPS counter; pause; clear; "Furnace test" preset
-- Left and right materials: click a material to paint with the left
-  button, long-press or right-click to set the right button's material
-  (red border = left, blue border = right)
+- Left and right materials: click a strip material for the left
+  material, long-press or strip right-click to set the right material
+  (red border = left, blue border = right). Canvas left-click paints
+  the left material. Canvas right-click cycles brush shape and does
+  not paint the right material. On macOS, Control-click does the same.
 - Layout (Powder Toy style): the sandbox fills the screen with an icon
   sidebar on the right — Solids / Powders / Liquids / Gases / Tools
   (tap to see the materials in the strip below), a top bar for the view
