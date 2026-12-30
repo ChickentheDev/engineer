@@ -123,8 +123,12 @@ No build step, no dependencies — plain canvas + JavaScript.
   rotor from the Library, such as **Turbine Demo**, which places a
   Bearing hub with steel blades. That preset wheel is already bound,
   so a solid painted against its Bearing does not join until a blade
-  is erased and the next bind pass runs. Rebinding also drops the
-  demo wind feed. Solids against an unbound Bearing bind into a
+  is erased and the next bind pass runs. The default brush (diameter
+  25) reaches the Bearing hub from a demo blade tip and also erases
+  a solid painted against the hub, so the wheel cannot rebind.
+  Cycle the brush down, then erase an outer blade without touching
+  the hub or the new solid. Rebinding also drops the demo wind feed.
+  Solids against an unbound Bearing bind into a
   wheel that spins on pressure and liquid weight (a paddle wheel /
   turbine / fan). Torque comes from pressure and hydrostatic push on
   the exposed blade faces; moving blades push air ahead of them and
