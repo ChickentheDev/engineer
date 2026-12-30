@@ -121,7 +121,10 @@ No build step, no dependencies — plain canvas + JavaScript.
   but only registered nozzles (presets) get a thrust meter.
 - **Rotors:** Bearing is no longer paintable from Devices. Load a
   rotor from the Library, such as **Turbine Demo**, which places a
-  Bearing hub with steel blades. Solids against a Bearing bind into a
+  Bearing hub with steel blades. That preset wheel is already bound,
+  so a solid painted against its Bearing does not join until a blade
+  is erased and the next bind pass runs. Rebinding also drops the
+  demo wind feed. Solids against an unbound Bearing bind into a
   wheel that spins on pressure and liquid weight (a paddle wheel /
   turbine / fan). Torque comes from pressure and hydrostatic push on
   the exposed blade faces; moving blades push air ahead of them and
