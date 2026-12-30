@@ -818,10 +818,17 @@ function sClusterCanShift(cells, dx, dy) {
     if (!sClusterDestOpen(c, ny * SIM_W + nx)) return false;
   }
   if (dx !== 0 && dy !== 0) {
-    // A rigid diagonal step needs one orthogonal shift clear for the
-    // whole cluster. Per-cell side checks let different cells squeeze
-    // through opposite blockers.
-    if (!sClusterCanShift(cells, dx, 0) && !sClusterCanShift(cells, 0, dy)) return false;
+    // No corner cutting: each cell needs one open orthogonal side.
+    // A side occupied by the same cluster counts as open, because the
+    // whole piece moves together. Requiring a clear sideways shift for
+    // the whole cluster leaves a piece stuck on a partial support.
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k];
+      const x = c % SIM_W, y = (c / SIM_W) | 0;
+      const sideX = sIn(x + dx, y) && sClusterDestOpen(c, y * SIM_W + (x + dx));
+      const sideY = sIn(x, y + dy) && sClusterDestOpen(c, (y + dy) * SIM_W + x);
+      if (!sideX && !sideY) return false;
+    }
   }
   return true;
 }
