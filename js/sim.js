@@ -660,9 +660,9 @@ function sNozzleFlow(n) {
         const j = sIdx(nx, ny);
         if (sim.mat[j] !== 0) break;
         sim.mat[j] = sim.mat[ci]; sim.temp[j] = sim.temp[ci]; sim.life[j] = sim.life[ci];
-        sim.pressPrev[j] = sim.pressPrev[ci]; sim.moved[j] = 1;
+        sim.pressPrev[j] = sim.pressPrev[ci]; sim.vy[j] = sim.vy[ci]; sim.moved[j] = 1;
         sim.mat[ci] = 0; sim.temp[ci] = AMBIENT_TEMP; sim.press[ci] = 0; sim.life[ci] = 0;
-        sim.pressPrev[ci] = 0; sim.moved[ci] = 1;
+        sim.pressPrev[ci] = 0; sim.vy[ci] = 0; sim.moved[ci] = 1;
         cx = nx; cy = ny; ci = j;
       }
     }
@@ -731,21 +731,13 @@ function sMoveLiquid(x, y, i) {
     cy++; ci = below;
   }
   const dir = (sim.tick + x) % 2 === 0 ? -1 : 1;
-  // Liquids spread farther than one cell so pools level out.
-  for (let dist = 1; dist <= 3; dist++) {
-    for (const dx of [dir, -dir]) {
-      const nx = (ci % W) + dx * dist;
-      if (nx < 0 || nx >= W) continue;
-      // Don't jump through a wall: every cell between must be fall-into-able.
-      let blocked = false;
-      for (let k = 1; k < dist; k++) {
-        const mid = cy * W + ((ci % W) + dx * k);
-        if (!sCanFallInto(ci, mid) && sim.mat[mid] !== sim.mat[ci]) { blocked = true; break; }
-      }
-      if (blocked) continue;
-      const j = cy * W + nx;
-      if (sCanFallInto(ci, j)) { sSwap(ci, j); return; }
-    }
+  // Spread one cell sideways. A farther jump would skip intervening
+  // cells and leave holes in the pool.
+  for (const dx of [dir, -dir]) {
+    const nx = (ci % W) + dx;
+    if (nx < 0 || nx >= W) continue;
+    const j = cy * W + nx;
+    if (sCanFallInto(ci, j)) { sSwap(ci, j); return; }
   }
 }
 
@@ -754,8 +746,19 @@ function sMoveLiquid(x, y, i) {
 // Unlock flood-fills the connected solid item (4-neighbour, not Wall /
 // static) and sets sim.free. Each tick a free cluster tries to fall,
 // then slide, as one rigid piece.
-const sUnlockSeen = new Uint8Array(SIM_N);
+const sUnlockSeen = new Uint16Array(SIM_N);
+let sUnlockGen = 1;
 const sUnlockQueue = [];
+
+function sUnlockResetSeen() {
+  sUnlockGen++;
+  if (sUnlockGen === 65535) {
+    sUnlockSeen.fill(0);
+    sUnlockGen = 1;
+  }
+}
+function sUnlockMarked(i) { return sUnlockSeen[i] === sUnlockGen; }
+function sUnlockMark(i) { sUnlockSeen[i] = sUnlockGen; }
 
 function sCanUnlock(id) {
   if (!id) return false;
@@ -768,15 +771,19 @@ function sCanUnlock(id) {
 function sUnlockAt(x, y) {
   if (!sIn(x, y)) return 0;
   const start = sIdx(x, y);
-  if (!sCanUnlock(sim.mat[start])) return 0;
-  if (typeof sKillRotorAt === "function") sKillRotorAt(x, y);
-  sUnlockSeen.fill(0);
+  if (!sCanUnlock(sim.mat[start]) || sim.free[start]) return 0;
+  sUnlockResetSeen();
   sUnlockQueue.length = 0;
   sUnlockQueue.push(start);
-  sUnlockSeen[start] = 1;
+  sUnlockMark(start);
   let n = 0;
   while (sUnlockQueue.length) {
     const c = sUnlockQueue.pop();
+    // A blade or bearing anywhere in the piece drops that rotor, even
+    // when the click landed on a solid that is merely touching it.
+    if (typeof sKillRotorAt === "function") {
+      sKillRotorAt(c % SIM_W, (c / SIM_W) | 0);
+    }
     if (!sim.free[c]) { sim.free[c] = 1; sim.freeCount++; }
     n++;
     const cx = c % SIM_W, cy = (c / SIM_W) | 0;
@@ -784,27 +791,41 @@ function sUnlockAt(x, y) {
       const nx = cx + dx, ny = cy + dy;
       if (!sIn(nx, ny)) continue;
       const j = sIdx(nx, ny);
-      if (sUnlockSeen[j] || !sCanUnlock(sim.mat[j])) continue;
-      sUnlockSeen[j] = 1;
+      if (sUnlockMarked(j) || !sCanUnlock(sim.mat[j])) continue;
+      sUnlockMark(j);
       sUnlockQueue.push(j);
     }
   }
   return n;
 }
 
+function sClusterDestOpen(c, j) {
+  if (sUnlockMarked(j)) return true;
+  const t = sim.mat[j];
+  if (t === 0) return true;
+  const cat = MATERIALS[t].cat;
+  if (cat === "gas") return true;
+  // Dense unlocked solids sink through lighter liquid or powder.
+  if ((cat === "liquid" || cat === "powder") && MAT_DENSITY[sim.mat[c]] > MAT_DENSITY[t]) return true;
+  return false;
+}
+
 function sClusterCanShift(cells, dx, dy) {
-  const set = sUnlockSeen; // reused: 1 = in this cluster
   for (let k = 0; k < cells.length; k++) {
     const c = cells[k];
     const nx = (c % SIM_W) + dx, ny = ((c / SIM_W) | 0) + dy;
     if (!sIn(nx, ny)) return false;
-    const j = ny * SIM_W + nx;
-    if (set[j]) continue;
-    const t = sim.mat[j];
-    if (t === 0) continue;
-    const cat = MATERIALS[t].cat;
-    if (cat === "gas") continue;
-    return false;
+    if (!sClusterDestOpen(c, ny * SIM_W + nx)) return false;
+  }
+  if (dx !== 0 && dy !== 0) {
+    // No corner cutting: a diagonal step needs one open orthogonal side.
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k];
+      const x = c % SIM_W, y = (c / SIM_W) | 0;
+      const sideX = sIn(x + dx, y) && sClusterDestOpen(c, y * SIM_W + (x + dx));
+      const sideY = sIn(x, y + dy) && sClusterDestOpen(c, (y + dy) * SIM_W + x);
+      if (!sideX && !sideY) return false;
+    }
   }
   return true;
 }
@@ -822,16 +843,16 @@ function sShiftCluster(cells, dx, dy) {
     mats[k] = sim.mat[c]; temps[k] = sim.temp[c]; press[k] = sim.press[c];
     pprev[k] = sim.pressPrev[c]; lives[k] = sim.life[c]; vys[k] = sim.vy[c];
   }
-  // Displace loose material sitting in destination cells.
+  // Loose material in destination cells is saved, then put back into
+  // the cells the cluster vacates.
+  const displaced = [];
   for (let k = 0; k < n; k++) {
     const c = cells[k];
     const nx = (c % SIM_W) + dx, ny = ((c / SIM_W) | 0) + dy;
     const j = ny * SIM_W + nx;
-    if (sUnlockSeen[j]) continue;
-    if (sim.mat[j] !== 0 && MATERIALS[sim.mat[j]].cat === "gas") {
-      // Gas is overwritten; it will refill from neighbours next ticks.
-      sim.mat[j] = 0;
-    }
+    if (sUnlockMarked(j) || sim.mat[j] === 0) continue;
+    displaced.push([j, sim.mat[j], sim.temp[j], sim.press[j], sim.pressPrev[j], sim.life[j], sim.vy[j]]);
+    sim.mat[j] = 0;
   }
   for (let k = 0; k < n; k++) {
     const c = cells[k];
@@ -847,13 +868,26 @@ function sShiftCluster(cells, dx, dy) {
     sim.pressPrev[j] = pprev[k]; sim.life[j] = lives[k]; sim.vy[j] = vys[k];
     sim.free[j] = 1; sim.moved[j] = 1;
   }
+  for (const [j, m, tt, pp, ppr, ll, vv] of displaced) {
+    let dest = -1;
+    if (sim.mat[j] === 0) dest = j;
+    else {
+      for (let k = 0; k < n && dest < 0; k++) {
+        if (sim.mat[cells[k]] === 0) dest = cells[k];
+      }
+    }
+    if (dest < 0) continue;
+    sim.mat[dest] = m; sim.temp[dest] = tt; sim.press[dest] = pp;
+    sim.pressPrev[dest] = ppr; sim.life[dest] = ll; sim.vy[dest] = vv;
+    sim.moved[dest] = 1;
+  }
 }
 
 function sStepUnlocked() {
-  sUnlockSeen.fill(0);
+  sUnlockResetSeen();
   const clusters = [];
   for (let i = 0; i < SIM_N; i++) {
-    if (!sim.free[i] || sUnlockSeen[i] || !sCanUnlock(sim.mat[i])) {
+    if (!sim.free[i] || sUnlockMarked(i) || !sCanUnlock(sim.mat[i])) {
       if (sim.free[i] && !sCanUnlock(sim.mat[i])) {
         sim.free[i] = 0; sim.freeCount = Math.max(0, sim.freeCount - 1);
       }
@@ -862,7 +896,7 @@ function sStepUnlocked() {
     const cells = [];
     sUnlockQueue.length = 0;
     sUnlockQueue.push(i);
-    sUnlockSeen[i] = 1;
+    sUnlockMark(i);
     while (sUnlockQueue.length) {
       const c = sUnlockQueue.pop();
       cells.push(c);
@@ -871,8 +905,8 @@ function sStepUnlocked() {
         const nx = cx + dx, ny = cy + dy;
         if (!sIn(nx, ny)) continue;
         const j = sIdx(nx, ny);
-        if (sUnlockSeen[j] || !sim.free[j] || !sCanUnlock(sim.mat[j])) continue;
-        sUnlockSeen[j] = 1;
+        if (sUnlockMarked(j) || !sim.free[j] || !sCanUnlock(sim.mat[j])) continue;
+        sUnlockMark(j);
         sUnlockQueue.push(j);
       }
     }
@@ -886,8 +920,8 @@ function sStepUnlocked() {
     return by - ay;
   });
   for (const cells of clusters) {
-    sUnlockSeen.fill(0);
-    for (const c of cells) sUnlockSeen[c] = 1;
+    sUnlockResetSeen();
+    for (const c of cells) sUnlockMark(c);
     let dy = 1, dx = 0;
     if (!sClusterCanShift(cells, 0, 1)) {
       const dir = (sim.tick & 1) ? 1 : -1;
@@ -946,10 +980,10 @@ function sMoveGas(x, y, i) {
       const j = ny * W + nx;
       if (sim.mat[j] === 0) {
         sim.mat[j] = 52; sim.temp[j] = sim.temp[i]; sim.life[j] = sim.life[i];
-        sim.pressPrev[j] = sim.pressPrev[i];
+        sim.pressPrev[j] = sim.pressPrev[i]; sim.vy[j] = sim.vy[i];
         sim.moved[j] = 1;
         sim.mat[i] = 0; sim.temp[i] = AMBIENT_TEMP; sim.press[i] = 0; sim.life[i] = 0;
-        sim.pressPrev[i] = 0;
+        sim.pressPrev[i] = 0; sim.vy[i] = 0;
         sim.moved[i] = 1;
         return;
       }
