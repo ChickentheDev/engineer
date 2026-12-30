@@ -370,8 +370,9 @@ function flushWheel() {
   // A trackpad swipe or a burst of small Mac pixel deltas can end
   // below the 40 px step. Apply one size step so that scroll still
   // changes the brush, without jumping across the size list.
+  // Use the signed remainder so a small reverse cannot flip the step.
   if (!wheelStepped && wheelAcc) {
-    nudgeBrush(wheelSign < 0 ? 1 : -1);
+    nudgeBrush(wheelAcc < 0 ? 1 : -1);
   }
   wheelAcc = 0;
   wheelBurst = 0;
@@ -393,19 +394,22 @@ stage.addEventListener("wheel", (e) => {
   const dy = wheelPixels(e);
   if (!dy) return;
   const sign = dy > 0 ? 1 : -1;
-  if (wheelSign && sign !== wheelSign) resetWheel();
-  wheelSign = sign;
   const step = sign < 0 ? 1 : -1; // scroll up grows the brush
   if (e.deltaMode !== 0 || wheelTick(e)) {
     resetWheel();
     nudgeBrush(step);
     return;
   }
+  // Keep a signed pixel remainder across a reverse. Dropping the
+  // earlier delta and then flushing the new direction can grow the
+  // brush when the net scroll went the other way.
+  wheelSign = sign;
   wheelBurst++;
   wheelAcc += dy;
   while (Math.abs(wheelAcc) >= WHEEL_NOTCH_PX) {
-    nudgeBrush(step);
-    wheelAcc -= sign * WHEEL_NOTCH_PX;
+    const accSign = wheelAcc > 0 ? 1 : -1;
+    nudgeBrush(accSign < 0 ? 1 : -1);
+    wheelAcc -= accSign * WHEEL_NOTCH_PX;
     wheelStepped = true;
   }
   if (wheelTimer) clearTimeout(wheelTimer);
